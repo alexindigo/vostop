@@ -64,6 +64,21 @@ void selectInTop(quint64 pid) {
 		processes.setSelectedPid(pid);
 }
 
+//? What ProcText.detailFacts reads, or nothing without a valid reading
+QVariantMap readDetails(const ProcessModel& processes) {
+	if (!processes.detailValid())
+		return {};
+	return {
+		{QStringLiteral("detailValid"), true},
+		{QStringLiteral("detailStatus"), processes.detailStatus()},
+		{QStringLiteral("detailThreads"), processes.detailThreads()},
+		{QStringLiteral("detailPpid"), processes.detailPpid()},
+		{QStringLiteral("detailParent"), processes.detailParent()},
+		{QStringLiteral("detailElapsed"), processes.detailElapsed()},
+		{QStringLiteral("detailMemBytes"), processes.detailMemBytes()},
+	};
+}
+
 }
 
 ProcView::ProcView(QAbstractItemModel* source, Selection selection, QObject* parent)
@@ -93,6 +108,9 @@ ProcView& ProcView::instance() {
 		connect(processes, &ProcessModel::selectedPidChanged, view, &ProcView::selectionMoved);
 		connect(processes, &ProcessModel::openFilesChanged, view, [view, processes] {
 			view->openFilesRead(processes->openFiles());
+		});
+		connect(processes, &ProcessModel::detailChanged, view, [view, processes] {
+			view->detailsRead(readDetails(*processes));
 		});
 		inst.restore();
 	}
@@ -270,6 +288,8 @@ QPersistentModelIndex ProcView::findProcess(quint64 pid) const {
 }
 
 void ProcView::selectionMoved() {
+	//? First, so no observer sees them under the name of the next process
+	replaceDetails({});
 	m_selected = findProcess(m_selection.pid());
 	m_selectedName.clear();
 	m_openFiles.clear();
@@ -293,6 +313,18 @@ void ProcView::openFilesRead(const QStringList& files) {
 	m_openFiles = files;
 	m_openFilesKnown = true;
 	emit openFilesChanged();
+}
+
+void ProcView::detailsRead(const QVariantMap& details) {
+	if (!details.isEmpty() && isRunning(m_selected))
+		replaceDetails(details);
+}
+
+void ProcView::replaceDetails(const QVariantMap& details) {
+	if (m_details == details)
+		return;
+	m_details = details;
+	emit detailsChanged();
 }
 
 QVariantMap ProcView::selectedTarget() const {

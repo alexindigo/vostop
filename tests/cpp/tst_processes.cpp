@@ -1,5 +1,6 @@
 //? Process lists, order and shared view state over a model shaped like Top's
 //? ProcessModel. No collector runs here.
+#include "../PrivateConfig.h"
 #include "ProcGrouped.h"
 #include "ProcSort.h"
 #include "ProcView.h"
@@ -137,6 +138,11 @@ void fill(ProcessTable& table) {
 	table.add({.pid = 21, .name = QStringLiteral("make"), .category = 1, .cpu = 20, .memory = 10});
 }
 
+//? A valid reading as ProcView gets it, told apart by the thread count
+QVariantMap details(quint64 threads) {
+	return {{QStringLiteral("detailValid"), true}, {QStringLiteral("detailThreads"), threads}};
+}
+
 //? "#0" for the heading of section 0, else the process id
 QStringList rows(const GroupedProcModel& list) {
 	QStringList result;
@@ -256,6 +262,9 @@ private slots:
 	void observersCanReadDuringRestore();
 	void selectionStates();
 	void openFilesBelongToTheSelection();
+	void detailsStayWithTheirProcess();
+	void detailsOfAnExitedProcessAreNotGuessed();
+	void detailsStartOverWithTheSelection();
 	void targetIsTheVeryProcess();
 	void moveSelectionInEveryView();
 	void legacyListHasTopsRowsOnly();
@@ -707,6 +716,70 @@ void ProcessesTest::openFilesBelongToTheSelection() {
 	QVERIFY(fixture.view.openFiles().isEmpty());
 }
 
+//? Top reads details by process id, so a new process with the id of the
+//? selected one delivers its own. They arrive before its row does
+void ProcessesTest::detailsStayWithTheirProcess() {
+	ViewFixture fixture;
+	fill(fixture.table);
+	fixture.view.select(10);
+	const QSignalSpy changes(&fixture.view, &ProcView::detailsChanged);
+	fixture.view.detailsRead(details(3));
+	fixture.view.detailsRead(details(4));
+	QCOMPARE(fixture.view.details(), details(4));
+	fixture.view.detailsRead(details(4));
+	QCOMPARE(changes.count(), 2);
+
+	//? Paused lists keep an exited process
+	fixture.table.change(10, [](Process& row) { row.state = QLatin1Char('X'); });
+	fixture.view.detailsRead(details(7));
+	QCOMPARE(fixture.view.details(), details(4));
+	fixture.table.remove(10);
+	fixture.view.detailsRead(details(8));
+	QCOMPARE(fixture.view.details(), details(4));
+	fixture.table.add({.pid = 10, .name = QStringLiteral("other")});
+	fixture.view.detailsRead(details(9));
+	QCOMPARE(fixture.view.selectedName(), QStringLiteral("firefox"));
+	QCOMPARE(fixture.view.details(), details(4));
+	QCOMPARE(changes.count(), 2);
+}
+
+void ProcessesTest::detailsOfAnExitedProcessAreNotGuessed() {
+	ViewFixture fixture;
+	fill(fixture.table);
+	fixture.view.detailsRead(details(1));
+	QVERIFY(fixture.view.details().isEmpty());
+	fixture.view.select(10);
+	fixture.table.remove(10);
+	fixture.table.add({.pid = 10, .name = QStringLiteral("other")});
+	fixture.view.detailsRead(details(9));
+	QVERIFY(fixture.view.details().isEmpty());
+}
+
+void ProcessesTest::detailsStartOverWithTheSelection() {
+	ViewFixture fixture;
+	fill(fixture.table);
+	fixture.view.select(10);
+	fixture.view.detailsRead(details(4));
+	//? A reading that is not valid says nothing new
+	fixture.view.detailsRead({});
+	QCOMPARE(fixture.view.details(), details(4));
+	fixture.view.select(10);
+	QCOMPARE(fixture.view.details(), details(4));
+
+	//? The same id again, but chosen as the new process
+	fixture.table.remove(10);
+	fixture.table.add({.pid = 10, .name = QStringLiteral("other")});
+	const QSignalSpy changes(&fixture.view, &ProcView::detailsChanged);
+	fixture.view.select(10);
+	QVERIFY(fixture.view.details().isEmpty());
+	QCOMPARE(changes.count(), 1);
+	fixture.view.detailsRead(details(9));
+	QCOMPARE(fixture.view.details(), details(9));
+
+	fixture.view.select(11);
+	QVERIFY(fixture.view.details().isEmpty());
+}
+
 void ProcessesTest::targetIsTheVeryProcess() {
 	ViewFixture fixture;
 	fill(fixture.table);
@@ -987,7 +1060,8 @@ void ProcessesTest::legacyCollapseIsShared() {
 int main(int argc, char* argv[]) {
 	//? Before any singleton exists: a private config folder
 	QTemporaryDir config;
-	qputenv("XDG_CONFIG_HOME", QFile::encodeName(config.path()));
+	if (!PrivateConfig::use(config))
+		return 1;
 	QGuiApplication app(argc, argv);
 	QGuiApplication::setOrganizationName(QStringLiteral("vostop"));
 	QGuiApplication::setApplicationName(QStringLiteral("vostop"));

@@ -94,13 +94,22 @@ QtObject {
             console.warn("no such process column:", wanted.key)
     }
 
-    //? The page's own action runs only when the page changes
+    //? The page's own action runs only when the page changes. Pages can select
+    //? further pages; each is selected at most once, so a loop in a layout ends
     function selectPage(target) {
-        const group = target?.group ?? ""
-        const index = target?.index ?? -1
-        if (!PageState.select(group, index))
-            return
-        const onSelect = PageState.pages(group)[index].onSelect
+        const visited = new Set()
+        let onSelect = { action: "page.select", arg: target }
+        while (onSelect?.action === "page.select") {
+            const group = onSelect.arg?.group
+            const index = onSelect.arg?.index
+            if (!PageState.hasPage(group, index))
+                return
+            const key = JSON.stringify([group, index])
+            if (visited.has(key) || !PageState.select(group, index))
+                return
+            visited.add(key)
+            onSelect = PageState.pages(group)[index].onSelect
+        }
         if (onSelect)
             root.dispatch(onSelect.action, onSelect.arg)
     }

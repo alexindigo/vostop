@@ -67,6 +67,9 @@ const QString kWidgets = QStringLiteral("widgets");
 const QString kPanels = QStringLiteral("panels");
 const QString kGraph = QStringLiteral("Graph");
 
+//? Long enough for the rescans that follow a change to end
+constexpr int kQuietMs = 250;
+
 }
 
 class CatalogueTest : public QObject {
@@ -93,7 +96,14 @@ private slots:
 	void editChangesOnlyThatResource();
 	void repeatedAtomicSavesAreSeen();
 	void addAndRemoveAreSeen();
+	void linkFoldersStayInsideRoot();
+	void nestedLinkTargetRecovers_data();
+	void nestedLinkTargetRecovers();
 	void failuresAreListedAndCleared();
+	void ownerHasOneReport();
+	void ownersReportSeparately();
+	void destroyedOwnerTakesItsReport();
+	void otherProblemsOutliveReports();
 	void changedFileDropsItsFailure();
 	void badFileNameIsReported();
 	void newPersonalFilesCompile_data();
@@ -111,6 +121,7 @@ private:
 	QString installed(const QString& path) const { return m_dir->filePath(QStringLiteral("share/") + path); }
 	void open();
 	bool hasProblem(const QString& kind, const QString& name) const;
+	QStringList messages(const QString& kind, const QString& name) const;
 
 	std::unique_ptr<QTemporaryDir> m_dir;
 	std::unique_ptr<Catalogue> m_catalogue;
@@ -138,13 +149,18 @@ void CatalogueTest::open() {
 }
 
 bool CatalogueTest::hasProblem(const QString& kind, const QString& name) const {
+	return !messages(kind, name).isEmpty();
+}
+
+QStringList CatalogueTest::messages(const QString& kind, const QString& name) const {
+	QStringList found;
 	const QVariantList problems = m_catalogue->problems();
 	for (const QVariant& item : problems) {
 		const QVariantMap problem = item.toMap();
 		if (problem.value(QStringLiteral("kind")) == kind && problem.value(QStringLiteral("name")) == name)
-			return true;
+			found.append(problem.value(QStringLiteral("message")).toString());
 	}
-	return false;
+	return found;
 }
 
 void CatalogueTest::validatesNames_data() {
@@ -360,26 +376,189 @@ void CatalogueTest::addAndRemoveAreSeen() {
 	QTRY_COMPARE(m_catalogue->names(themes), QStringList());
 }
 
+void CatalogueTest::linkFoldersStayInsideRoot() {
+	const QString root = config(kWidgets);
+	const QString outside = m_dir->filePath(QStringLiteral("outside"));
+	QVERIFY(writeFile(config(QStringLiteral("widgets/deep/Last.qml")), "last"));
+	QVERIFY(writeFile(outside + QStringLiteral("/Out.qml"), "outside"));
+	QVERIFY(QDir().mkpath(config(QStringLiteral("widgets/parts"))));
+	QVERIFY(writeFile(config(QStringLiteral("widgets/Plain.qml")), "plain"));
+	const auto link = [&](const QString& target, const QString& name) {
+		return QFile::link(target, config(QStringLiteral("widgets/") + name));
+	};
+	QVERIFY(link(QStringLiteral("../deep/Last.qml"), QStringLiteral("parts/Hop.qml")));
+	QVERIFY(link(QStringLiteral("parts/Hop.qml"), QStringLiteral("Chain.qml")));
+	QVERIFY(link(QStringLiteral("parts/gone/Lost.qml"), QStringLiteral("Lost.qml")));
+	QVERIFY(link(outside + QStringLiteral("/Out.qml"), QStringLiteral("Out.qml")));
+	QVERIFY(link(outside + QStringLiteral("/gone/Lost.qml"), QStringLiteral("OutLost.qml")));
+	QVERIFY(link(QStringLiteral("Loop.qml"), QStringLiteral("Loop.qml")));
+
+	const QString canonical = QFileInfo(root).canonicalFilePath();
+	const auto folders = [&](const QString& name) {
+		QStringList found = CataloguePaths::linkFolders(root, name);
+		found.sort();
+		return found;
+	};
+	QCOMPARE(folders(QStringLiteral("Plain.qml")), QStringList());
+	QCOMPARE(folders(QStringLiteral("Chain.qml")),
+		(QStringList{canonical + QStringLiteral("/deep"), canonical + QStringLiteral("/parts")}));
+	//? The nearest folder that exists sees the missing one appear
+	QCOMPARE(folders(QStringLiteral("Lost.qml")), QStringList{canonical + QStringLiteral("/parts")});
+	QCOMPARE(folders(QStringLiteral("Out.qml")), QStringList());
+	QCOMPARE(folders(QStringLiteral("OutLost.qml")), QStringList());
+	QCOMPARE(folders(QStringLiteral("Loop.qml")), QStringList());
+}
+
+void CatalogueTest::nestedLinkTargetRecovers_data() {
+	QTest::addColumn<QString>("kind");
+	QTest::addColumn<bool>("bundled");
+	const QStringList kinds = CataloguePaths::kinds();
+	for (const QString& kind : kinds) {
+		QTest::addRow("%s-bundled", qPrintable(kind)) << kind << true;
+		QTest::addRow("%s-own", qPrintable(kind)) << kind << false;
+	}
+}
+
+void CatalogueTest::nestedLinkTargetRecovers() {
+	QFETCH(QString, kind);
+	QFETCH(bool, bundled);
+	const QString name = QStringLiteral("Own");
+	const QString file = QLatin1Char('/') + name + CataloguePaths::fileSuffix(kind);
+	const QString parts = config(kind + QStringLiteral("/parts"));
+	const QString target = parts + file;
+	const QByteArray fallback = bundled ? "installed" : "";
+	if (bundled)
+		QVERIFY(writeFile(installed(kind + file), fallback));
+	QVERIFY(writeFile(target, "one"));
+	const QString fallbackPath = QFileInfo(installed(kind + file)).canonicalFilePath();
+	const QString personalPath = QFileInfo(target).canonicalFilePath();
+	QVERIFY(QFile::link(QStringLiteral("parts") + file, config(kind + file)));
+	open();
+	const auto content = [&] {
+		QString error;
+		return m_catalogue->read(kind, name, &error);
+	};
+	QCOMPARE(content(), QByteArray("one"));
+
+	QVERIFY(QFile::remove(target));
+	//? A read of the old path also returns empty before the watcher fires.
+	QTRY_COMPARE(m_catalogue->resolve(kind, name), fallbackPath);
+	QCOMPARE(content(), fallback);
+	QVERIFY(hasProblem(kind, name));
+	//? One more scan while the target is missing, caused by another file
+	const QString extra = QStringLiteral("Extra");
+	QVERIFY(writeFile(config(kind + QLatin1Char('/') + extra + CataloguePaths::fileSuffix(kind)), "extra"));
+	QTRY_VERIFY(m_catalogue->names(kind).contains(extra));
+	QTest::qWait(kQuietMs);
+	QVERIFY(writeFile(target, "two"));
+	QTRY_COMPARE(m_catalogue->resolve(kind, name), personalPath);
+	QCOMPARE(content(), QByteArray("two"));
+	QVERIFY(!hasProblem(kind, name));
+
+	//? The folder goes too, and comes back before the file does
+	QVERIFY(QDir(parts).removeRecursively());
+	QTRY_COMPARE(m_catalogue->resolve(kind, name), fallbackPath);
+	QCOMPARE(content(), fallback);
+	QVERIFY(hasProblem(kind, name));
+	QTest::qWait(kQuietMs);
+	QVERIFY(QDir().mkpath(parts));
+	QTest::qWait(kQuietMs);
+	QVERIFY(writeFile(target, "three"));
+	QTRY_COMPARE(m_catalogue->resolve(kind, name), personalPath);
+	QCOMPARE(content(), QByteArray("three"));
+	QVERIFY(!hasProblem(kind, name));
+	const QUrl before = m_catalogue->sourceUrl(kind, name);
+	QVERIFY(replaceFile(target, "four"));
+	QTRY_VERIFY(m_catalogue->sourceUrl(kind, name) != before);
+	QCOMPARE(content(), QByteArray("four"));
+}
+
 void CatalogueTest::failuresAreListedAndCleared() {
 	open();
+	QObject owner;
 	QSignalSpy changed(m_catalogue.get(), &Catalogue::problemsChanged);
-	m_catalogue->reportFailure(kWidgets, kGraph, QStringLiteral("line 3"));
-	m_catalogue->reportFailure(kWidgets, kGraph, QStringLiteral("line 3"));
+	m_catalogue->reportFailure(&owner, kWidgets, kGraph, QStringLiteral("line 3"));
+	m_catalogue->reportFailure(&owner, kWidgets, kGraph, QStringLiteral("line 3"));
 	QCOMPARE(changed.size(), 1);
 	QVERIFY(hasProblem(kWidgets, kGraph));
 	m_catalogue->replaceFailures(QStringLiteral("themes"), {{QStringLiteral("mine"), QStringLiteral("bad")}});
 	QVERIFY(hasProblem(QStringLiteral("themes"), QStringLiteral("mine")));
 	m_catalogue->replaceFailures(QStringLiteral("themes"), {});
-	m_catalogue->clearFailure(kWidgets, kGraph);
+	m_catalogue->clearFailure(&owner);
 	QCOMPARE(m_catalogue->problems(), QVariantList());
+}
+
+void CatalogueTest::ownerHasOneReport() {
+	open();
+	QObject owner;
+	m_catalogue->reportFailure(&owner, kWidgets, kGraph, QStringLiteral("line 3"));
+	m_catalogue->reportFailure(&owner, kWidgets, kGraph, QStringLiteral("line 5"));
+	QCOMPARE(messages(kWidgets, kGraph), QStringList{QStringLiteral("line 5")});
+	m_catalogue->reportFailure(&owner, kPanels, QStringLiteral("Nope"), QStringLiteral("not found"));
+	QVERIFY(!hasProblem(kWidgets, kGraph));
+	QCOMPARE(messages(kPanels, QStringLiteral("Nope")), QStringList{QStringLiteral("not found")});
+}
+
+void CatalogueTest::ownersReportSeparately() {
+	open();
+	QObject first;
+	QObject second;
+	QObject third;
+	const QString same = QStringLiteral("line 3");
+	const QString other = QStringLiteral("line 4");
+	m_catalogue->reportFailure(&first, kWidgets, kGraph, same);
+	QSignalSpy changed(m_catalogue.get(), &Catalogue::problemsChanged);
+	m_catalogue->reportFailure(&second, kWidgets, kGraph, same);
+	QCOMPARE(changed.size(), 0);
+	QCOMPARE(messages(kWidgets, kGraph), QStringList{same});
+	m_catalogue->reportFailure(&third, kWidgets, kGraph, other);
+	QCOMPARE(messages(kWidgets, kGraph), (QStringList{same, other}));
+	m_catalogue->clearFailure(&first);
+	QCOMPARE(messages(kWidgets, kGraph), (QStringList{same, other}));
+	m_catalogue->clearFailure(&second);
+	QCOMPARE(messages(kWidgets, kGraph), QStringList{other});
+}
+
+void CatalogueTest::destroyedOwnerTakesItsReport() {
+	open();
+	QObject staying;
+	auto leaving = std::make_unique<QObject>();
+	m_catalogue->reportFailure(&staying, kWidgets, kGraph, QStringLiteral("line 3"));
+	m_catalogue->reportFailure(leaving.get(), kWidgets, QStringLiteral("Nope"), QStringLiteral("not found"));
+	leaving.reset();
+	QVERIFY(!hasProblem(kWidgets, QStringLiteral("Nope")));
+	QVERIFY(hasProblem(kWidgets, kGraph));
+}
+
+void CatalogueTest::otherProblemsOutliveReports() {
+	const QString themes = QStringLiteral("themes");
+	const QString mine = QStringLiteral("mine");
+	const QString broken = QStringLiteral("Broken");
+	QVERIFY(QDir().mkpath(config(kPanels)));
+	QVERIFY(QFile::link(m_dir->filePath(QStringLiteral("gone.qml")), config(QStringLiteral("panels/Broken.qml"))));
+	open();
+	const QStringList scanned = messages(kPanels, broken);
+	QCOMPARE(scanned.size(), 1);
+	m_catalogue->replaceFailures(themes, {{mine, QStringLiteral("bad")}});
+	QObject owner;
+	m_catalogue->reportFailure(&owner, kPanels, broken, QStringLiteral("not found"));
+	QCOMPARE(messages(kPanels, broken).size(), 2);
+	m_catalogue->reportFailure(&owner, themes, mine, QStringLiteral("other"));
+	QCOMPARE(messages(kPanels, broken), scanned);
+	QCOMPARE(messages(themes, mine).size(), 2);
+	m_catalogue->clearFailure(&owner);
+	QCOMPARE(messages(themes, mine), QStringList{QStringLiteral("bad")});
+	QCOMPARE(messages(kPanels, broken), scanned);
 }
 
 void CatalogueTest::changedFileDropsItsFailure() {
 	const QString path = config(QStringLiteral("widgets/Graph.qml"));
 	QVERIFY(writeFile(path, "broken"));
 	open();
-	m_catalogue->reportFailure(kWidgets, kGraph, QStringLiteral("line 3"));
-	m_catalogue->reportFailure(kWidgets, QStringLiteral("Meter"), QStringLiteral("line 4"));
+	QObject graphOwner;
+	QObject meterOwner;
+	m_catalogue->reportFailure(&graphOwner, kWidgets, kGraph, QStringLiteral("line 3"));
+	m_catalogue->reportFailure(&meterOwner, kWidgets, QStringLiteral("Meter"), QStringLiteral("line 4"));
 	QVERIFY(replaceFile(path, "fixed"));
 	QTRY_VERIFY(!hasProblem(kWidgets, kGraph));
 	QVERIFY(hasProblem(kWidgets, QStringLiteral("Meter")));

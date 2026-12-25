@@ -83,6 +83,41 @@ TestCase {
         compare(Object.keys(Peaks.netRates(top.net.rows)).length, 4)
     }
 
+    function test_eachDeviceCountsOnce_data() {
+        const mount = (dev, ioRead, ioWrite) => ({ dev: dev, ioRead: ioRead * mib, ioWrite: ioWrite * mib })
+        return [
+            { tag: "alias", mounts: [mount("/dev/a", 200, 10), mount("/dev/a", 200, 10)], read: 200, write: 10 },
+            { tag: "alias mounted just now", mounts: [mount("/dev/a", 0, 0), mount("/dev/a", 200, 10)], read: 200, write: 10 },
+            { tag: "each direction on its own", mounts: [mount("/dev/a", 200, 0), mount("/dev/a", 0, 10)], read: 200, write: 10 },
+            { tag: "other device", mounts: [mount("/dev/a", 200, 10), mount("/dev/b", 50, 5), mount("/dev/a", 200, 10)],
+                read: 250, write: 15 },
+            { tag: "no device name", mounts: [mount("", 20, 1), mount("", 20, 1), mount(undefined, 20, 1)], read: 60, write: 3 },
+            { tag: "no mounts", mounts: [], read: 0, write: 0 }
+        ]
+    }
+
+    function test_eachDeviceCountsOnce(data) {
+        const before = JSON.stringify(data.mounts)
+        compare(Peaks.diskRates(data.mounts), { "disk.read": data.read * mib, "disk.write": data.write * mib })
+        compare(JSON.stringify(data.mounts), before, "the rows stay as they are")
+    }
+
+    //? What is shown, and the peak it is measured against, use the same total
+    function test_sharedDeviceInTheStats() {
+        const mounts = Fixture.top().disk.mounts.map(mount =>
+            Object.assign({}, mount, { dev: "/dev/nvme0n1p2", ioRead: 200 * mib, ioWrite: 150 * mib }))
+        const peaks = Peaks.foldPeaks({}, Peaks.diskRates(mounts))
+        compare(peaks, { "disk.read": 200 * mib, "disk.write": 150 * mib })
+        const top = Fixture.top({ disk: { mounts: mounts }, peaks: peaks })
+        compare(Format.joined(row("disk.read", top)), "200 MiB/s")
+        compare(Format.joined(row("disk.write", top)), "150 MiB/s")
+        compare(row("disk.read", top).fraction, 1)
+        compare(row("disk.write", top).fraction, 1)
+        const slower = mounts.map(mount => Object.assign({}, mount, { ioRead: 50 * mib }))
+        const later = Fixture.top({ disk: { mounts: slower }, peaks: Peaks.foldPeaks(peaks, Peaks.diskRates(slower)) })
+        compare(row("disk.read", later).fraction, 0.25)
+    }
+
     function test_cpuHistoryStartsWithMeasuredIntervals() {
         compare(Chart.sampledCpu([31], 0), [])
         compare(Chart.sampledCpu([31, 70, 10], 2), [70, 10])

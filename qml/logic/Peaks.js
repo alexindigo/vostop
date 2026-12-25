@@ -22,10 +22,26 @@ function foldPeaks(peaks, rates) {
     return result
 }
 
+//? Sum over the devices behind the mounts. Mounts of one device all report
+//? its whole rate, except that a new mount starts with 0, so the highest
+//? counts. Mounts without a device name count one by one.
+function deviceTotal(mounts, direction) {
+    const devices = new Map()
+    let total = 0
+    for (const mount of mounts) {
+        if (mount.dev)
+            devices.set(mount.dev, Math.max(devices.get(mount.dev) ?? 0, mount[direction]))
+        else
+            total += mount[direction]
+    }
+    devices.forEach(rate => total += rate)
+    return total
+}
+
 function diskRates(mounts) {
     return {
-        "disk.read": mounts.reduce((sum, mount) => sum + mount.ioRead, 0),
-        "disk.write": mounts.reduce((sum, mount) => sum + mount.ioWrite, 0)
+        "disk.read": deviceTotal(mounts, "ioRead"),
+        "disk.write": deviceTotal(mounts, "ioWrite")
     }
 }
 

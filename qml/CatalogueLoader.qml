@@ -24,7 +24,7 @@ Item {
 
     property url source: ""
     property string failure: ""
-    readonly property string missingText: qsTr("Not found in your %1 or the installed ones.").arg(root.kind)
+    readonly property string missingText: root.describeMissing()
     property bool started: false
 
     property QtObject loadedObject: null
@@ -35,14 +35,27 @@ Item {
     implicitWidth: root.failed ? tile.implicitWidth : holder.implicitWidth
     implicitHeight: root.failed ? tile.implicitHeight : holder.implicitHeight
 
+    function describeMissing() {
+        return qsTr("Not found in your %1 or the installed ones.").arg(root.kind)
+    }
+
+    //? The catalogue lists the current failure of this loader, or none. Works
+    //? from the source itself: the bindings may not have followed it yet
+    function reportState() {
+        const message = String(root.source) === "" ? root.describeMissing() : root.failure
+        if (message !== "" && root.name !== "")
+            Catalogue.reportFailure(root, root.kind, root.name, message)
+        else
+            Catalogue.clearFailure(root)
+    }
+
     //? The revisioned URL is equal unless this file changed, so assigning it
     //? is what keeps every other loader untouched
     function refresh() {
         if (!root.started)
             return
         root.source = Catalogue.sourceUrl(root.kind, root.name)
-        if (root.missing && root.name !== "")
-            Catalogue.reportFailure(root.kind, root.name, root.missingText)
+        root.reportState()
     }
 
     function load() {
@@ -60,7 +73,7 @@ Item {
         root.loadedObject = object
         root.fitItem()
         root.measureItem()
-        Catalogue.clearFailure(root.kind, root.name)
+        root.reportState()
         root.loaded(object)
     }
 
@@ -69,7 +82,7 @@ Item {
         if (text !== "")
             console.warn(text)
         root.failure = text !== "" ? text : qsTr("The file loaded but its item could not be created.")
-        Catalogue.reportFailure(root.kind, root.name, root.failure)
+        root.reportState()
     }
 
     function fitItem() {

@@ -3,6 +3,7 @@ import QtTest
 import Vostop
 import Top
 import "LayoutFixture.js" as Fixture
+import "../../qml/logic/ProcText.js" as ProcText
 
 //? The open question, the shared actions and the panels together, with the
 //? live list but without a real signal: every send goes to a fake
@@ -22,6 +23,12 @@ Item {
         target: ProcessActions.pending
         onConfirmed: ProcessActions.confirmEnd()
         onCancelled: ProcessActions.cancelEnd()
+    }
+
+    SignalSpy {
+        id: detailSpy
+        target: ProcessModel
+        signalName: "detailChanged"
     }
 
     TestCase {
@@ -58,6 +65,7 @@ Item {
             ProcessActions.cancelEnd()
             tryCompare(dialog, "visible", false)
             ProcessModel.selectedPid = 0
+            Settings.procFilterKernel = false
             Settings.uiThemeId = "instrumental"
         }
 
@@ -144,6 +152,41 @@ Item {
             tryVerify(() => findChild(findChild(layout, "processFilter"), "input").activeFocus)
             tryCompare(scroller, "contentY", 0)
             show(Fixture.node({ source: "ProcessList" }))
+        }
+
+        function detailLine(name) {
+            return findChild(findChild(layout, "processDetail"), name).text
+        }
+
+        //? Hiding the kernel threads takes the selected one off the list, and
+        //? showing them again brings its id and new details back
+        function test_lastDetailsStay() {
+            ProcView.select(2)
+            if (ProcView.selectedName !== "kthreadd")
+                skip("no kernel threads here")
+            compare(detailLine("facts"), "Reading details...")
+            tryVerify(() => ProcessModel.detailValid && detailLine("facts").includes("threads: "), 20000)
+            compare(detailLine("facts"), ProcText.detailFacts(ProcessModel, "running"))
+
+            Settings.procFilterKernel = true
+            tryCompare(ProcView, "selectedState", "gone", 20000)
+            const last = detailLine("facts")
+            verify(last.includes("threads: "))
+            verify(detailLine("notice") !== "")
+
+            detailSpy.clear()
+            Settings.procFilterKernel = false
+            tryVerify(() => detailSpy.count >= 3, 20000)
+            compare(ProcView.selectedState, "gone")
+            compare(detailLine("facts"), last)
+            show(Fixture.node({ source: "CpuCard" }))
+            show(Fixture.node({ source: "ProcessList" }))
+            compare(detailLine("facts"), last)
+
+            ProcView.select(2)
+            compare(ProcView.selectedState, "running")
+            compare(detailLine("facts"), "Reading details...")
+            tryVerify(() => detailLine("facts").startsWith(ProcessModel.detailStatus + ", threads: "), 20000)
         }
 
         function test_nothingSelectedAsksNothing() {

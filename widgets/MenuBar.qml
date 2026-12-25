@@ -313,12 +313,6 @@ Item {
                         width: parent ? parent.width : 0
                         height: root.entryHeight
 
-                        Accessible.role: Accessible.MenuItem
-                        Accessible.name: entry.info.text
-                        Accessible.checkable: entry.info.checked !== undefined
-                        Accessible.checked: entry.info.checked === true
-                        Accessible.onPressAction: root.choose(entry.index)
-
                         Rectangle {
                             anchors.fill: parent
                             color: entry.isHighlighted ? root.style.sel : "transparent"
@@ -335,16 +329,30 @@ Item {
                             Rectangle { x: 0; y: 6; width: 6; height: 1.5; rotation: 45; antialiasing: true; color: entryText.color }
                             Rectangle { x: 3; y: 4; width: 10; height: 1.5; rotation: -50; antialiasing: true; color: entryText.color }
                         }
-                        Label {
-                            id: entryText
-                            tokens: root.style
-                            objectName: "text"
+                        //? The entry for screen readers, which read `enabled` of the
+                        //? item. The pointer still reaches an entry that is off
+                        Item {
+                            objectName: "control"
                             anchors.fill: parent
-                            anchors.leftMargin: root.style.controlPadding + root.markSpace
-                            anchors.rightMargin: root.style.controlPadding
-                            text: entry.info.text
-                            color: !entry.usable ? root.style.textDisabled
-                                : entry.isHighlighted ? root.style.selText : root.style.text
+                            enabled: entry.usable
+
+                            Accessible.role: Accessible.MenuItem
+                            Accessible.name: entry.info.text
+                            Accessible.checkable: entry.info.checked !== undefined
+                            Accessible.checked: entry.info.checked === true
+                            Accessible.onPressAction: root.choose(entry.index)
+
+                            Label {
+                                id: entryText
+                                tokens: root.style
+                                objectName: "text"
+                                anchors.fill: parent
+                                anchors.leftMargin: root.style.controlPadding + root.markSpace
+                                anchors.rightMargin: root.style.controlPadding
+                                text: entry.info.text
+                                color: !entry.usable ? root.style.textDisabled
+                                    : entry.isHighlighted ? root.style.selText : root.style.text
+                            }
                         }
 
                         HoverHandler {

@@ -30,14 +30,6 @@ Item {
     //? keyboard moves on; Qt refuses to drop the item that has it
     activeFocusOnTab: root.usable || root.activeFocus
 
-    Accessible.role: Accessible.Button
-    Accessible.name: root.modelData.text ?? ""
-    Accessible.description: root.modelData.description ?? ""
-    Accessible.checkable: root.modelData.checked !== undefined
-    Accessible.checked: root.isChecked
-    Accessible.focusable: root.usable
-    Accessible.onPressAction: root.press()
-
     Keys.onSpacePressed: event => root.pressKey(event)
     Keys.onReturnPressed: event => root.pressKey(event)
     Keys.onEnterPressed: event => root.pressKey(event)
@@ -110,22 +102,45 @@ Item {
         }
     }
 
-    Text {
-        id: label
-        objectName: "text"
+    //? The button for screen readers. They read `enabled` of the item, and the
+    //? root has to stay enabled to keep the keyboard while it is turned off
+    Item {
+        id: control
+        objectName: "control"
         anchors.fill: parent
-        anchors.leftMargin: root.style.controlPadding + (root.classic && root.isDown ? 1 : 0)
-        anchors.rightMargin: root.style.controlPadding - (root.classic && root.isDown ? 1 : 0)
-        anchors.topMargin: root.classic && root.isDown ? 1 : 0
-        horizontalAlignment: Text.AlignHCenter
-        verticalAlignment: Text.AlignVCenter
-        text: root.modelData.text ?? ""
-        textFormat: Text.PlainText
-        color: !root.usable ? root.style.textDisabled
-            : !root.isDanger ? root.style.text : root.classic ? root.style.dangerText : root.style.onDanger
-        font.family: root.style.fontFamily
-        font.pixelSize: root.style.fontBody
-        elide: Text.ElideRight
+        enabled: root.usable
+
+        Accessible.role: Accessible.Button
+        Accessible.name: root.modelData.text ?? ""
+        Accessible.description: root.modelData.description ?? ""
+        Accessible.checkable: root.modelData.checked !== undefined
+        Accessible.checked: root.isChecked
+        Accessible.focusable: root.usable
+        Accessible.focused: root.activeFocus
+        Accessible.onPressAction: root.press()
+
+        onActiveFocusChanged: {
+            if (control.activeFocus)
+                root.forceActiveFocus()
+        }
+
+        Text {
+            id: label
+            objectName: "text"
+            anchors.fill: parent
+            anchors.leftMargin: root.style.controlPadding + (root.classic && root.isDown ? 1 : 0)
+            anchors.rightMargin: root.style.controlPadding - (root.classic && root.isDown ? 1 : 0)
+            anchors.topMargin: root.classic && root.isDown ? 1 : 0
+            horizontalAlignment: Text.AlignHCenter
+            verticalAlignment: Text.AlignVCenter
+            text: root.modelData.text ?? ""
+            textFormat: Text.PlainText
+            color: !root.usable ? root.style.textDisabled
+                : !root.isDanger ? root.style.text : root.classic ? root.style.dangerText : root.style.onDanger
+            font.family: root.style.fontFamily
+            font.pixelSize: root.style.fontBody
+            elide: Text.ElideRight
+        }
     }
 
     Rectangle {

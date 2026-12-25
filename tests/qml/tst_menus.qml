@@ -170,6 +170,35 @@ TestCase {
         compare(intents.length, 1)
     }
 
+    //? What screen readers get for each entry, also after it is turned on or off
+    function test_entriesReportWhetherTheyWork() {
+        const host = showBar()
+        const popup = openByMouse(host, 1)
+        const control = index => findChild(findChild(popup.contentItem, "entry" + index), "control")
+        for (const index of [0, 1, 2]) {
+            verify(control(index), "entry " + index)
+            compare(control(index).Accessible.role, Accessible.MenuItem)
+            compare(control(index).Accessible.name, sample[1].items[index].text)
+            compare(control(index).enabled, index !== 0, "entry " + index)
+        }
+        compare(control(0).Accessible.checkable, false)
+        compare(control(1).Accessible.checkable, true)
+        compare(control(1).Accessible.checked, true)
+        compare(control(2).Accessible.checked, false)
+        control(0).Accessible.pressAction()
+        compare(intents, [])
+        verify(popup.visible, "an entry that is off does nothing")
+
+        const off = control(0)
+        host.modelData = { menus: [sample[0], { title: "View", items: [{ text: "Off", enabled: true },
+            { text: "Marked", enabled: false, checked: true }, { text: "Open" }] }] }
+        compare(control(0), off, "the same entry")
+        compare([0, 1, 2].map(index => control(index).enabled), [true, false, true])
+        control(0).Accessible.pressAction()
+        tryCompare(popup, "visible", false)
+        compare(intents, [["choose", { menu: 1, item: 0 }]])
+    }
+
     function test_menuKeepsItsClicks_data() {
         return [
             { tag: "entry", entry: 2, button: Qt.LeftButton, chosen: [["choose", { menu: 1, item: 2 }]] },

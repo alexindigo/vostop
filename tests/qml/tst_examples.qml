@@ -55,7 +55,7 @@ Item {
 
         function init() {
             failOnWarning(/TypeError|ReferenceError|Unable to assign|[Bb]inding loop|recursive rearrange|no such|ignored/)
-            PageState.selected = {}
+            PageState.selected = Object.create(null)
             ProcView.grouped = false
             ProcView.filter = ""
             ProcView.sortBy("cpu", true)

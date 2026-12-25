@@ -527,6 +527,28 @@ TestCase {
         compare(intents, [["choose", "details"]])
     }
 
+    //? Screen readers may press or toggle a radio button. Both choose it, and
+    //? neither turns the chosen one off
+    function test_inlineChoiceActions_data() {
+        return [{ tag: "press", action: "pressAction" }, { tag: "toggle", action: "toggleAction" }]
+    }
+
+    function test_inlineChoiceActions(data) {
+        const options = [{ id: "grouped", label: "Grouped" }, { id: "details", label: "Details" }]
+        const host = show("Choice", { options: options, current: "grouped", presentation: "inline" })
+        const act = index => findChild(host, "option" + index).Accessible[data.action]()
+        act(0)
+        compare(intents, [], "the current one is no choice")
+        act(1)
+        compare(intents, [["choose", "details"]])
+        host.modelData = { options: options, current: "details", presentation: "inline" }
+        verify(findChild(host, "option1").Accessible.checked)
+        act(1)
+        compare(intents.length, 1)
+        act(0)
+        compare(intents[1], ["choose", "grouped"])
+    }
+
     function test_menuChoice() {
         const options = [{ id: "cpu", label: "CPU %" }, { id: "name", label: "Name" }]
         const host = show("Choice", { options: options, current: "name", presentation: "menu" })
@@ -597,6 +619,51 @@ TestCase {
         compare(intents[1], ["change", -5])
         keyClick(Qt.Key_Down)
         compare(intents[2], ["change", 18])
+    }
+
+    function test_spinBoxReadsNumbers_data() {
+        return [
+            { tag: "plain", text: "12", locale: "C", number: 12 },
+            { tag: "negative", text: "-5", locale: "en_US", number: -5 },
+            { tag: "Arabic digits", text: "\u0661\u0662", locale: "ar_EG", number: 12 },
+            { tag: "C digits elsewhere", text: "12", locale: "ar_EG", number: 12 },
+            { tag: "digits of another locale", text: "\u0661", locale: "en_US", number: NaN },
+            { tag: "word", text: "abc", locale: "en_US", number: NaN },
+            { tag: "sign only", text: "-", locale: "en_US", number: NaN },
+            { tag: "nothing", text: "", locale: "en_US", number: NaN }
+        ]
+    }
+
+    function test_spinBoxReadsNumbers(data) {
+        const item = show("SpinBox", { label: "Nice", value: 0, from: -20, to: 19 }).item
+        compare(item.numberIn(data.text, data.locale), data.number)
+    }
+
+    function test_spinBoxTakesLocalDigits() {
+        const host = show("SpinBox", { label: "Nice", value: 0, from: -20, to: 19 })
+        const input = findChild(host, "input")
+        input.validator.locale = "ar_EG"
+        input.text = "\u0661"
+        verify(input.acceptableInput)
+        host.item.readTyped()
+        compare(intents, [["change", 1]])
+        input.text = "7"
+        verify(input.acceptableInput, "C digits work in every locale")
+        host.item.readTyped()
+        compare(intents[1], ["change", 7])
+        input.text = "\u0669\u0669"
+        verify(!input.acceptableInput, "99 is beyond the range")
+        host.item.readTyped()
+        compare(intents.length, 2)
+    }
+
+    function test_spinBoxChangesToWholeNumbersOnly() {
+        const item = show("SpinBox", { label: "Nice", value: 0, from: -20, to: 19 }).item
+        for (const number of [NaN, 1.5, Infinity, -Infinity, undefined, "3"])
+            item.change(number)
+        compare(intents, [])
+        item.change(40)
+        compare(intents, [["change", 19]])
     }
 
     function test_detailShowsOnlyWhatThereIs() {

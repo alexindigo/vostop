@@ -42,6 +42,14 @@ TestCase {
         }
     }
 
+    Component {
+        id: loaderComponent
+        CatalogueLoader {
+            width: 100
+            height: 80
+        }
+    }
+
     SignalSpy {
         id: themeSpy
         target: Theme
@@ -59,6 +67,10 @@ TestCase {
     function problemMessage(kind, name) {
         const found = Catalogue.problems.find(problem => problem.kind === kind && problem.name === name)
         return found ? found.message : ""
+    }
+
+    function problemCount(kind, name) {
+        return Catalogue.problems.filter(problem => problem.kind === kind && problem.name === name).length
     }
 
     function install(name, version) {
@@ -140,6 +152,61 @@ TestCase {
         install("Later", 1)
         tryVerify(() => host.item && host.item.version === 1)
         verify(!hasProblem("widgets", "Later"))
+    }
+
+    function test_problemFollowsTheName() {
+        install("Present", 1)
+        verify(ConfigFiles.save("widgets/Torn.qml", "import QtQuick\nNoSuchType {}\n"))
+        tryVerify(() => Catalogue.widgets.some(widget => widget.name === "Torn"))
+        const host = createTemporaryObject(hostComponent, testCase, { widget: "GoneOne" })
+        verify(hasProblem("widgets", "GoneOne"))
+        host.widget = "GoneTwo"
+        verify(host.failed)
+        verify(!hasProblem("widgets", "GoneOne"))
+        verify(hasProblem("widgets", "GoneTwo"))
+        ignoreWarning(/Torn\.qml/)
+        host.widget = "Torn"
+        verify(!hasProblem("widgets", "GoneTwo"))
+        verify(problemMessage("widgets", "Torn").includes("NoSuchType"))
+        host.widget = "GoneOne"
+        verify(!hasProblem("widgets", "Torn"))
+        verify(hasProblem("widgets", "GoneOne"))
+        host.widget = ""
+        verify(!hasProblem("widgets", "GoneOne"))
+        host.widget = "GoneTwo"
+        verify(hasProblem("widgets", "GoneTwo"))
+        host.widget = "Present"
+        verify(host.item)
+        verify(!hasProblem("widgets", "GoneTwo"))
+    }
+
+    function test_problemFollowsTheKind() {
+        const loader = createTemporaryObject(loaderComponent, testCase, { kind: "widgets", name: "GoneKind" })
+        verify(problemMessage("widgets", "GoneKind").includes("widgets"))
+        loader.kind = "panels"
+        verify(!hasProblem("widgets", "GoneKind"))
+        verify(problemMessage("panels", "GoneKind").includes("panels"))
+    }
+
+    function test_eachLoaderKeepsItsProblem() {
+        install("Refuge", 1)
+        const first = createTemporaryObject(hostComponent, testCase, { widget: "GoneShared" })
+        const second = hostComponent.createObject(testCase, { widget: "GoneShared" })
+        compare(problemCount("widgets", "GoneShared"), 1)
+        first.widget = "Refuge"
+        verify(first.item)
+        compare(problemCount("widgets", "GoneShared"), 1)
+        second.destroy()
+        tryVerify(() => !hasProblem("widgets", "GoneShared"))
+    }
+
+    //? New props load the panel again, and there is still none
+    function test_missingPanelStaysListed() {
+        const panel = createTemporaryObject(panelComponent, testCase, { sourceName: "GonePanel" })
+        verify(hasProblem("panels", "GonePanel"))
+        panel.props = { choice: 1 }
+        verify(errorTile(panel).visible)
+        verify(hasProblem("panels", "GonePanel"))
     }
 
     function panelSource(version) {

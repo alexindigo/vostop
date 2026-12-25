@@ -1,6 +1,7 @@
 //? Runs the QML tests of QUICK_TEST_SOURCE_DIR against the real Vostop module with a private config
 //? folder. The bundled widgets, panels, themes and layouts are placed there as personal
 //? files, so the tests always use the sources of this tree.
+#include "../PrivateConfig.h"
 #include "LiveProbe.h"
 
 #include <QDir>
@@ -68,7 +69,8 @@ public slots:
 
 int main(int argc, char* argv[]) {
 	QTemporaryDir config;
-	qputenv("XDG_CONFIG_HOME", QFile::encodeName(config.path()));
+	if (!PrivateConfig::use(config))
+		return 1;
 	copyFolder(QStringLiteral("widgets"));
 	copyFolder(QStringLiteral("panels"));
 	copyFolder(QStringLiteral("themes"));

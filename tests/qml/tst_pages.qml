@@ -36,14 +36,21 @@ TestCase {
         signalName: "settingsRequested"
     }
 
+    SignalSpy {
+        id: selectedSpy
+        target: PageState
+        signalName: "selectedChanged"
+    }
+
     function initTestCase() {
         verify(ConfigFiles.save("panels/Probe.qml", Fixture.probeSource))
         tryVerify(() => String(Catalogue.sourceUrl("panels", "Probe")) !== "")
     }
 
     function init() {
-        PageState.selected = {}
+        PageState.selected = Object.create(null)
         settingsSpy.clear()
+        selectedSpy.clear()
     }
 
     function cleanup() {
@@ -82,7 +89,49 @@ TestCase {
             pagesNode("a", "none", [page("Other", Fixture.probe("p"))])]))
         compare(Object.keys(groups).sort(), ["a", "inner"])
         compare(groups.a, { pages: [{ title: "One", icon: "", onSelect: { action: "app.preferences" } }], initialIndex: 0 })
-        compare(Pages.collectGroups(undefined), {})
+        compare(Object.keys(Pages.collectGroups(undefined)), [])
+    }
+
+    //? Any text is a group name, also what every object inherits
+    function test_groupNamesAreNotInherited_data() {
+        return ["constructor", "toString", "__proto__"].map(name => ({ tag: name }))
+    }
+
+    function test_groupNamesAreNotInherited(data) {
+        const group = data.tag
+        compare(Pages.collectGroups(undefined)[group], undefined)
+        compare(Object.keys(Pages.collectGroups(twoPages(group, "top"))), [group])
+
+        const layout = show(Fixture.box("rows", [startOnSecond(group, "top"), twoPages("g", "top")]))
+        probe(layout, group + "2")
+        compare(PageState.pages(group).length, 2)
+        compare(PageState.currentIndex(group), 1)
+        AppActions.dispatch("page.select", { group: "g", index: 1 })
+        compare(PageState.currentIndex(group), 1, "after copying the selections")
+        AppActions.dispatch("page.select", { group: group, index: 0 })
+        compare(PageState.currentIndex(group), 0)
+        compare(PageState.currentIndex("g"), 1)
+        probe(layout, group + "1")
+    }
+
+    function test_withSelection() {
+        const before = Pages.withSelection(Object.create(null), "g", 1)
+        const after = Pages.withSelection(before, "h", 2)
+        compare(Object.keys(before), ["g"], "the original stays as it was")
+        compare(Object.keys(after).sort(), ["g", "h"])
+        compare(after.g, 1)
+        compare(after.h, 2)
+        compare(after["constructor"], undefined)
+    }
+
+    function test_hasPage() {
+        const groups = Pages.collectGroups(twoPages("g", "top"))
+        verify(Pages.hasPage(groups, "g", 0))
+        verify(Pages.hasPage(groups, "g", 1))
+        for (const index of [-1, 2, 0.5, NaN, Infinity, "1", "length", true, null, undefined, [1], {}])
+            verify(!Pages.hasPage(groups, "g", index), "index " + index)
+        for (const group of ["nobody", "constructor", "", 1, null, undefined, ["g"], {}])
+            verify(!Pages.hasPage(groups, group, 0), "group " + group)
     }
 
     function test_clampIndex() {
@@ -112,7 +161,7 @@ TestCase {
         compare(findChild(layout, "probe-g1"), null)
         compare(PageState.currentIndex("g"), 1)
         tryVerify(() => findChild(layout, "tab1")?.isCurrent === true)
-        compare(PageState.selected, {})
+        compare(Object.keys(PageState.selected), [])
         compare(settingsSpy.count, 0)
         for (const theme of ["classic", "graphite", "instrumental"]) {
             Settings.uiThemeId = theme
@@ -217,12 +266,62 @@ TestCase {
         compare(PageState.currentIndex("h"), 1)
     }
 
+    function selecting(group, index) {
+        return { action: "page.select", arg: { group: group, index: index } }
+    }
+
+    //? Two pages without tabs that run these when selected
+    function actingPages(group, first, second) {
+        return pagesNode(group, "none", [page("One", Fixture.probe(group + "1"), first),
+            page("Two", Fixture.probe(group + "2"), second)])
+    }
+
+    function test_pageLoopStopsBeforeRepeating() {
+        show(actingPages("g", selecting("g", 1), selecting("g", 0)))
+        tryCompare(PageState.pages("g"), "length", 2)
+        AppActions.dispatch("page.select", { group: "g", index: 1 })
+        compare(selectedSpy.count, 2, "each page once")
+        compare(PageState.currentIndex("g"), 0)
+        AppActions.dispatch("page.select", { group: "g", index: 1 })
+        compare(selectedSpy.count, 4, "a new choice starts afresh")
+    }
+
+    function test_pageLoopAcrossGroupsStops() {
+        show(Fixture.box("rows", [actingPages("g", selecting("h", 0), selecting("h", 1)),
+            actingPages("h", selecting("g", 1), selecting("g", 0))]))
+        tryCompare(PageState.pages("h"), "length", 2)
+        AppActions.dispatch("page.select", { group: "g", index: 1 })
+        compare(selectedSpy.count, 4)
+        compare(PageState.currentIndex("g"), 0)
+        compare(PageState.currentIndex("h"), 0)
+    }
+
+    function test_pageChainEndsWithItsAction() {
+        show(Fixture.box("rows", [actingPages("g", undefined, selecting("h", 1)),
+            actingPages("h", undefined, selecting("i", 1)),
+            actingPages("i", undefined, { action: "app.preferences" })]))
+        tryCompare(PageState.pages("i"), "length", 2)
+        AppActions.dispatch("page.select", { group: "g", index: 1 })
+        for (const group of ["g", "h", "i"])
+            compare(PageState.currentIndex(group), 1)
+        compare(settingsSpy.count, 1)
+
+        AppActions.dispatch("page.select", { group: "g", index: 0 })
+        AppActions.dispatch("page.select", { group: "g", index: 1 })
+        compare(settingsSpy.count, 1, "the chain ends at a page already shown")
+    }
+
     function test_unknownTargetsChangeNothing() {
         show(twoPages("g", "top"))
         AppActions.dispatch("page.select", { group: "g", index: 9 })
         AppActions.dispatch("page.select", { group: "nobody", index: 1 })
         AppActions.dispatch("page.select", undefined)
-        compare(PageState.selected, {})
+        for (const index of ["length", "1", 0.5, NaN, -1, true, null])
+            AppActions.dispatch("page.select", { group: "g", index: index })
+        for (const group of [["g"], null, 1, {}])
+            AppActions.dispatch("page.select", { group: group, index: 1 })
+        compare(Object.keys(PageState.selected), [])
+        compare(PageState.currentIndex("g"), 0)
         verify(!AppActions.supports("no.such"))
         verify(!AppActions.supports("toString"))
         ignoreWarning(/no such action: no\.such/)

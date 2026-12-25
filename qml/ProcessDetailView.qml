@@ -47,7 +47,7 @@ Item {
                     ? qsTr("%2, PID %1").arg(ProcessModel.selectedPid).arg(ProcView.selectedName)
                     : qsTr("PID %1").arg(ProcessModel.selectedPid),
                 notice: ProcView.selectedState === "gone" ? qsTr("No longer running or not listed. These are its last details.") : "",
-                facts: ProcText.detailFacts(ProcessModel, ProcView.selectedState),
+                facts: ProcText.detailFacts(ProcView.details, ProcView.selectedState),
                 files: root.isRunning ? ProcText.openFilesText(ProcView.openFiles, ProcView.openFilesKnown) : "",
                 message: ProcessActions.result.text,
                 failed: ProcessActions.result.failed

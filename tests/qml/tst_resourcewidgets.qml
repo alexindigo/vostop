@@ -24,6 +24,21 @@ TestCase {
         WidgetHost {}
     }
 
+    //? One text in a widget of 80 pixels
+    Component {
+        id: textComponent
+        Item {
+            property alias line: shown
+            width: 80
+            height: 20
+            Text {
+                id: shown
+                width: 80
+                font.pixelSize: 13
+            }
+        }
+    }
+
     function init() {
         failOnWarning(/TypeError|ReferenceError|Unable to assign|[Bb]inding loop|Incorrect argument|activeFocusOnTab/)
     }
@@ -56,18 +71,63 @@ TestCase {
         verify(waitForPolish(testCase.Window.window), context)
     }
 
+    //? Where the glyphs of a text start and end inside its item. Only clipping
+    //? or eliding keeps them within its width
+    function textSpan(text) {
+        const limited = text.clip || text.elide !== Text.ElideNone
+        const width = limited ? Math.min(text.width, text.contentWidth) : text.contentWidth
+        const spare = text.width - width
+        const start = text.effectiveHorizontalAlignment === Text.AlignRight ? spare
+            : text.effectiveHorizontalAlignment === Text.AlignHCenter ? spare / 2 : 0
+        return { start: start, end: start + width }
+    }
+
+    function textFits(text, area) {
+        const span = textSpan(text)
+        return text.mapToItem(area, span.start, 0).x >= -0.5 && text.mapToItem(area, span.end, 0).x <= area.width + 0.5
+    }
+
     //? Visible texts stay inside the widget
     function checkTexts(item, area, context) {
         for (let i = 0; i < item.children.length; ++i) {
             const child = item.children[i]
             if (!child.visible)
                 continue
-            if (child.text !== undefined && child.elide !== undefined && child.text !== "") {
-                const at = child.mapToItem(area, 0, 0)
-                verify(at.x >= -0.5 && at.x + Math.min(child.width, child.contentWidth) <= area.width + 0.5, context + ": " + child.text)
-            }
+            if (child.text !== undefined && child.elide !== undefined && child.text !== "")
+                verify(textFits(child, area), context + ": " + child.text)
             checkTexts(child, area, context)
         }
+    }
+
+    function test_textFits_data() {
+        const long = "a label much longer than eighty pixels"
+        return [
+            { tag: "short", set: { text: "a" }, fits: true },
+            { tag: "overflows", set: { text: long }, fits: false },
+            { tag: "overflows to the left", set: { text: long, horizontalAlignment: Text.AlignRight }, fits: false },
+            { tag: "overflows both ways", set: { text: long, horizontalAlignment: Text.AlignHCenter }, fits: false },
+            { tag: "elided", set: { text: long, elide: Text.ElideRight }, fits: true },
+            { tag: "elided at the right", set: { text: long, elide: Text.ElideRight, horizontalAlignment: Text.AlignRight }, fits: true },
+            { tag: "clipped", set: { text: long, clip: true }, fits: true },
+            { tag: "elided but outside", set: { text: long, elide: Text.ElideRight, x: 20 }, fits: false },
+            { tag: "item outside, glyphs inside", set: { text: "a", x: 20 }, fits: true },
+            { tag: "glyphs at the end outside", set: { text: "a", x: 20, horizontalAlignment: Text.AlignRight }, fits: false }
+        ]
+    }
+
+    function test_textFits(data) {
+        const area = createTemporaryObject(textComponent, testCase)
+        for (const key of Object.keys(data.set))
+            area.line[key] = data.set[key]
+        compare(textFits(area.line, area), data.fits)
+    }
+
+    //? Names every object has are not glyphs
+    function test_unknownIconsDrawTheRing() {
+        const item = show("Icon", { name: "cpu", color: "red" }).item
+        compare(item.glyph("cpu").lines, item.glyphs.cpu.lines)
+        for (const name of ["no such icon", "toString", "constructor", "__proto__", "hasOwnProperty", "", undefined])
+            compare(item.glyph(name).lines, item.unknownGlyph.lines, String(name))
     }
 
     //? The sample data of a widget is real enough to lay it out
@@ -333,6 +393,38 @@ TestCase {
         verify(!host.item.activeFocusOnTab, "off and left, it is no tab stop")
         host.modelData = { text: "Graphs" }
         verify(host.item.activeFocusOnTab)
+    }
+
+    //? What screen readers get. The keyboard stays on the button itself, so
+    //? turning it off does not lose the focus
+    function test_buttonReportsWhetherItWorks() {
+        const intents = []
+        const host = show("Button", { text: "Pause", description: "Stop the updates", checked: true })
+        host.dispatch = intent => intents.push(intent)
+        const control = findChild(host, "control")
+        verify(control)
+        compare(control.Accessible.role, Accessible.Button)
+        compare(control.Accessible.name, "Pause")
+        compare(control.Accessible.description, "Stop the updates")
+        verify(control.Accessible.checkable && control.Accessible.checked)
+        verify(control.enabled && control.Accessible.focusable)
+        verify(!control.Accessible.focused)
+        control.Accessible.pressAction()
+        compare(intents, ["press"])
+
+        control.forceActiveFocus()
+        verify(host.item.activeFocus, "focus given to the control goes to the button")
+        verify(control.Accessible.focused)
+        host.modelData = { text: "Pause", enabled: false }
+        compare(findChild(host, "control"), control)
+        verify(!control.enabled && !control.Accessible.focusable)
+        verify(host.item.enabled && host.item.activeFocus, "turning it off keeps the focus")
+        control.Accessible.pressAction()
+        compare(intents.length, 1)
+        host.modelData = { text: "Pause" }
+        verify(control.enabled && host.item.activeFocus)
+        control.Accessible.pressAction()
+        compare(intents.length, 2)
     }
 
     function test_frameHeader() {

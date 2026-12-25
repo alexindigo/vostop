@@ -29,6 +29,9 @@ double LiveProbe::memTotal() const {
 }
 
 QVariantMap LiveProbe::processes() const {
+	//? First, so a process that starts during the listing is in the count of
+	//? forks since then
+	const double forks = numberAfter(content(QStringLiteral("/proc/stat")), "processes ");
 	QVariantMap pids;
 	const QStringList entries = QDir(QStringLiteral("/proc")).entryList(QDir::Dirs | QDir::NoDotAndDotDot);
 	for (const QString& entry : entries) {
@@ -37,7 +40,7 @@ QVariantMap LiveProbe::processes() const {
 		if (isPid)
 			pids.insert(entry, true);
 	}
-	return {{QStringLiteral("pids"), pids}, {QStringLiteral("forks"), numberAfter(content(QStringLiteral("/proc/stat")), "processes ")}};
+	return {{QStringLiteral("pids"), pids}, {QStringLiteral("forks"), forks}};
 }
 
 QVariantMap LiveProbe::netCounters(const QString& iface) const {

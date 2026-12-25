@@ -9,7 +9,9 @@
 #pragma once
 
 #include <QByteArray>
+#include <QFileInfo>
 #include <QFileSystemWatcher>
+#include <QHash>
 #include <QJSValue>
 #include <QMap>
 #include <QObject>
@@ -43,6 +45,10 @@ bool validName(const QString& name);
 QString personalRoot(const QString& configHome);
 //* Canonical path of a regular file inside root, or empty
 QString resolveUnder(const QString& root, const QString& fileName);
+//* Canonical folders below root that the link fileName leads through. The
+//* nearest existing one stands for a missing folder. Folders outside root and
+//* root itself are left out
+QStringList linkFolders(const QString& root, const QString& fileName);
 }
 
 class Catalogue : public QObject {
@@ -95,9 +101,11 @@ public:
 	//* with the user first. Returns {ok, path, created, error}
 	Q_INVOKABLE QVariantMap resetPersonalWidget(const QString& name);
 
-	//* Load failures seen by whoever uses the resource
-	Q_INVOKABLE void reportFailure(const QString& kind, const QString& name, const QString& message);
-	Q_INVOKABLE void clearFailure(const QString& kind, const QString& name);
+	//* Load failure seen by an object that uses the resource. It replaces the
+	//* owner's earlier report, and goes away with the owner
+	Q_INVOKABLE void reportFailure(QObject* owner, const QString& kind, const QString& name, const QString& message);
+	Q_INVOKABLE void clearFailure(QObject* owner);
+	//* Failures of a kind whose files are all read in one place
 	void replaceFailures(const QString& kind, const QMap<QString, QString>& failures);
 
 signals:
@@ -117,18 +125,28 @@ private:
 	};
 	using Entries = QMap<QString, Entry>;
 	using Messages = QMap<QString, QMap<QString, QString>>;   //? kind -> name -> message
+	struct Failure {
+		QString kind;
+		QString name;
+		QString message;
+		bool operator==(const Failure& other) const = default;
+	};
 
 	QString personalDir(const QString& kind) const;
 	QString writableWidgetPath(const QString& name, QString* error) const;
 	Entries scanKind(const QString& kind, QMap<QString, QString>* problems);
 	void rescan();
 	void watch(const QString& path, bool renew = false);
+	void watchLinkFolders(const QString& root, const QFileInfoList& files);
+	static QList<Failure> failureList(const Messages& messages);
 	void updateProblems();
 
 	CatalogueRoots m_roots;
 	QMap<QString, Entries> m_entries;
 	Messages m_scanProblems;
 	Messages m_failures;
+	QHash<QObject*, Failure> m_reports;        //? by owner, one each
+	QMap<QString, QStringList> m_linkFolders;  //? watched, by root
 	QVariantList m_problems;
 	QFileSystemWatcher m_watcher;
 	QTimer m_rescan;

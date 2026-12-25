@@ -15,6 +15,9 @@
 #include <QRegularExpression>
 #include <QStandardPaths>
 
+#include <algorithm>
+#include <iterator>
+#include <tuple>
 #include <utility>
 
 Q_LOGGING_CATEGORY(vostopCatalogue, "vostop.catalogue")
@@ -30,6 +33,8 @@ namespace {
 
 //? Groups the bursts one save produces, so a half-written file is not shown
 constexpr int kSettleMs = 50;
+//? As many links in a row as Linux follows
+constexpr int kMaxLinks = 40;
 
 CatalogueRoots standardRoots() {
 	const QString data = QStringLiteral(VOSTOP_DATA_DIR);
@@ -56,6 +61,17 @@ QFileInfoList listFiles(const QString& dir, const QString& suffix) {
 		return {};
 	//? System includes broken links, which are reported rather than hidden
 	return QDir(dir).entryInfoList({QLatin1Char('*') + suffix}, QDir::Files | QDir::System, QDir::Name);
+}
+
+//? Canonical path of the folder, or of the nearest one above it that exists
+QString existingFolder(QString path) {
+	while (!QFileInfo(path).isDir()) {
+		const QString parent = QFileInfo(path).path();
+		if (parent == path)
+			return {};
+		path = parent;
+	}
+	return QFileInfo(path).canonicalFilePath();
 }
 
 //? Objects, arrays and functions stay the same JavaScript values
@@ -124,6 +140,26 @@ QString resolveUnder(const QString& root, const QString& fileName) {
 		return {};
 	const QString path = file.canonicalFilePath();
 	return path.startsWith(rootPath + QLatin1Char('/')) ? path : QString();
+}
+
+QStringList linkFolders(const QString& root, const QString& fileName) {
+	const QString rootPath = QFileInfo(root).canonicalFilePath();
+	if (root.isEmpty() || rootPath.isEmpty())
+		return {};
+	QStringList folders;
+	const auto add = [&](const QString& folder) {
+		if (folder.startsWith(rootPath + QLatin1Char('/')) && !folders.contains(folder))
+			folders.append(folder);
+	};
+	const QString resolved = resolveUnder(root, fileName);
+	if (!resolved.isEmpty())
+		add(QFileInfo(resolved).path());
+	QFileInfo file(rootPath + QLatin1Char('/') + fileName);
+	for (int links = 0; links < kMaxLinks && file.isSymLink(); ++links) {
+		file.setFile(file.symLinkTarget());
+		add(existingFolder(file.path()));
+	}
+	return folders;
 }
 
 }
@@ -312,16 +348,18 @@ QVariantMap Catalogue::resetPersonalWidget(const QString& name) {
 	return operationResult(resolve(widgetsKind(), name), false, {});
 }
 
-void Catalogue::reportFailure(const QString& kind, const QString& name, const QString& message) {
-	m_failures[kind].insert(name, message);
+void Catalogue::reportFailure(QObject* owner, const QString& kind, const QString& name, const QString& message) {
+	if (!owner)
+		return;
+	connect(owner, &QObject::destroyed, this, &Catalogue::clearFailure, Qt::UniqueConnection);
+	m_reports.insert(owner, Failure{kind, name, message});
 	updateProblems();
 }
 
-void Catalogue::clearFailure(const QString& kind, const QString& name) {
-	if (m_failures.value(kind).contains(name)) {
-		m_failures[kind].remove(name);
+//? Also called for an owner that is being destroyed, so it is only a key here
+void Catalogue::clearFailure(QObject* owner) {
+	if (m_reports.remove(owner))
 		updateProblems();
-	}
 }
 
 void Catalogue::replaceFailures(const QString& kind, const QMap<QString, QString>& failures) {
@@ -329,17 +367,31 @@ void Catalogue::replaceFailures(const QString& kind, const QMap<QString, QString
 	updateProblems();
 }
 
+QList<Catalogue::Failure> Catalogue::failureList(const Messages& messages) {
+	QList<Failure> list;
+	for (auto kind = messages.cbegin(); kind != messages.cend(); ++kind) {
+		for (auto item = kind->cbegin(); item != kind->cend(); ++item)
+			list.append(Failure{kind.key(), item.key(), item.value()});
+	}
+	return list;
+}
+
+//? Several owners often fail on the same file in the same way, which is one
+//? problem to the user. Sorted, because owners have no order of their own
 void Catalogue::updateProblems() {
+	QList<Failure> failures = failureList(m_failures) + m_reports.values();
+	std::sort(failures.begin(), failures.end(), [](const Failure& a, const Failure& b) {
+		return std::tie(a.kind, a.name, a.message) < std::tie(b.kind, b.name, b.message);
+	});
+	failures.erase(std::unique(failures.begin(), failures.end()), failures.end());
+
 	QVariantList problems;
-	for (const Messages* source : {&m_scanProblems, &m_failures}) {
-		for (auto kind = source->cbegin(); kind != source->cend(); ++kind) {
-			for (auto item = kind->cbegin(); item != kind->cend(); ++item) {
-				problems.append(QVariantMap{
-					{QStringLiteral("kind"), kind.key()},
-					{QStringLiteral("name"), item.key()},
-					{QStringLiteral("message"), item.value()}});
-			}
-		}
+	const QList<Failure> all = failureList(m_scanProblems) + failures;
+	for (const Failure& failure : all) {
+		problems.append(QVariantMap{
+			{QStringLiteral("kind"), failure.kind},
+			{QStringLiteral("name"), failure.name},
+			{QStringLiteral("message"), failure.message}});
 	}
 	if (m_problems == problems)
 		return;
@@ -359,6 +411,24 @@ void Catalogue::watch(const QString& path, bool renew) {
 		m_watcher.addPath(path);
 }
 
+//? The root's own watch does not see into the folders its links lead to. They
+//? stay watched while a target is missing, so that its return is noticed.
+//? Renewed every time: a folder can be replaced by another of the same name
+void Catalogue::watchLinkFolders(const QString& root, const QFileInfoList& files) {
+	QStringList folders;
+	for (const QFileInfo& file : files)
+		folders.append(CataloguePaths::linkFolders(root, file.fileName()));
+	folders.removeDuplicates();
+	const QStringList previous = m_linkFolders.value(root);
+	for (const QString& folder : previous) {
+		if (!folders.contains(folder))
+			m_watcher.removePath(folder);
+	}
+	m_linkFolders.insert(root, folders);
+	for (const QString& folder : std::as_const(folders))
+		watch(folder, true);
+}
+
 Catalogue::Entries Catalogue::scanKind(const QString& kind, QMap<QString, QString>* problems) {
 	const QString suffix = CataloguePaths::fileSuffix(kind);
 	const QString installedDir = m_roots.installed.value(kind);
@@ -370,6 +440,8 @@ Catalogue::Entries Catalogue::scanKind(const QString& kind, QMap<QString, QStrin
 
 	Entries found;
 	const QFileInfoList installedFiles = listFiles(installedDir, suffix);
+	//? Before any link is resolved, so that no change falls in between
+	watchLinkFolders(installedDir, installedFiles);
 	for (const QFileInfo& file : installedFiles) {
 		const QString name = file.completeBaseName();
 		const QString path = CataloguePaths::validName(name)
@@ -381,6 +453,7 @@ Catalogue::Entries Catalogue::scanKind(const QString& kind, QMap<QString, QStrin
 		entry.path = path;
 	}
 	const QFileInfoList personalFiles = listFiles(userDir, suffix);
+	watchLinkFolders(userDir, personalFiles);
 	for (const QFileInfo& file : personalFiles) {
 		const QString name = file.completeBaseName();
 		if (!CataloguePaths::validName(name)) {
@@ -449,8 +522,10 @@ void Catalogue::rescan() {
 	//? A changed QML file gets a fresh verdict from whoever loads it. Theme
 	//? and layout failures are replaced by their owners instead
 	for (const auto& [kind, name] : std::as_const(changed)) {
-		if (kind == widgetsKind() || kind == panelsKind())
-			m_failures[kind].remove(name);
+		if (kind != widgetsKind() && kind != panelsKind())
+			continue;
+		for (auto report = m_reports.begin(); report != m_reports.end();)
+			report = report->kind == kind && report->name == name ? m_reports.erase(report) : std::next(report);
 	}
 	updateProblems();
 

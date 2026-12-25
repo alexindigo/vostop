@@ -46,7 +46,7 @@ Item {
     }
 
     function glyph(name) {
-        return root.glyphs[name] ?? root.unknownGlyph
+        return Object.prototype.hasOwnProperty.call(root.glyphs, name) ? root.glyphs[name] : root.unknownGlyph
     }
 
     onStyleChanged: canvas.requestPaint()

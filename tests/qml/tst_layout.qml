@@ -25,6 +25,11 @@ TestCase {
     }
 
     Component {
+        id: windowComponent
+        Main {}
+    }
+
+    Component {
         id: declaringComponent
         Item {
             property string label: "default"
@@ -59,6 +64,13 @@ TestCase {
     function initTestCase() {
         verify(ConfigFiles.save("panels/Probe.qml", Fixture.probeSource))
         tryVerify(() => String(Catalogue.sourceUrl("panels", "Probe")) !== "")
+    }
+
+    function cleanup() {
+        Settings.uiThemeId = "instrumental"
+        Settings.uiLayoutId = "auto"
+        if (ConfigFiles.read("layouts/window-test.json") !== "")
+            ConfigFiles.remove("layouts/window-test.json")
     }
 
     function show(tree) {
@@ -406,6 +418,68 @@ TestCase {
         verify(ConfigFiles.save("widgets/Frame.qml", original))
         tryVerify(() => !frame.failed && panel.visible)
         compare(probe(layout, "a"), panel)
+    }
+
+    //? Where the content alone is lower than the error, the error gets its height
+    function test_brokenCompactFrameHasRoomForItsError() {
+        Settings.uiThemeId = "classic"
+        const layout = show(Fixture.box("cols", [
+            Fixture.probe("a", { contentHeight: 10 }, { title: "Memory", grow: 0 }), Fixture.probe("rest")]))
+        const panel = probe(layout, "a")
+        const rest = probe(layout, "rest")
+        const frame = findChild(layout, "frame")
+        const insets = LayoutTree.frameInsets(Theme.tokens, true)
+        const compact = 10 + insets.top + insets.bottom
+        tryCompare(frame, "height", compact)
+        const tile = findChild(frame, "errorTile")
+        verify(compact < tile.implicitHeight)
+        const original = ConfigFiles.read("widgets/Frame.qml")
+        verify(original !== "")
+        ignoreWarning(/Frame\.qml/)
+        verify(ConfigFiles.save("widgets/Frame.qml", "import QtQuick\nItem {\n"))
+        tryVerify(() => frame.failed)
+        tryCompare(tile, "height", tile.implicitHeight)
+        tryCompare(rest, "height", 400 - tile.implicitHeight)
+        verify(tile.visible && !panel.visible)
+        verify(ConfigFiles.save("widgets/Frame.qml", original))
+        tryVerify(() => !frame.failed && panel.visible)
+        tryCompare(frame, "height", compact)
+    }
+
+    function test_windowHoldsLayoutAndFooter_data() {
+        return [
+            { tag: "empty layout", node: { children: [] }, layoutWidth: 16 },
+            { tag: "wide layout", node: { children: [], minWidth: 500 }, layoutWidth: 516 }
+        ]
+    }
+
+    //? At its least width the real window still shows the way to the settings
+    function test_windowHoldsLayoutAndFooter(data) {
+        verify(ConfigFiles.save("layouts/window-test.json", JSON.stringify(data.node)))
+        tryVerify(() => Catalogue.layouts.some(entry => entry.name === "window-test"))
+        Settings.uiLayoutId = "window-test"
+        tryCompare(PanelLayoutBackend, "shownName", "window-test")
+        const window = createTemporaryObject(windowComponent, null)
+        verify(window)
+        const footer = window.footer
+        const button = findChild(footer, "settingsButton")
+        const label = findChild(footer, "problemLabel")
+        verify(button && label)
+        const least = Math.ceil(Math.max(data.layoutWidth, 8 + 8 + button.implicitWidth + 8))
+        tryCompare(window, "minimumWidth", least)
+        window.width = window.minimumWidth
+        tryCompare(window, "width", least)
+        tryCompare(footer, "width", least)
+
+        //? A problem to tell about does not make the window wider
+        Settings.uiThemeId = "future-x"
+        tryVerify(() => label.text !== "")
+        verify(waitForPolish(window))
+        compare(window.minimumWidth, least)
+        verify(button.width >= button.implicitWidth)
+        verify(button.x >= label.x + label.width + footer.spacing - 0.5)
+        verify(button.x + button.width <= footer.width - 8 + 0.5)
+        verify(findChild(window, "preferences").width > 0)
     }
 
     function test_headingPanel() {

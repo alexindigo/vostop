@@ -89,6 +89,13 @@ Item {
             Settings.uiLayoutId = "auto"
             dialog.widgetFeedback = {}
             editor.requests = []
+            scrollToTop()
+        }
+
+        //? The dialogs are shared, and closing keeps their scroll position
+        function scrollToTop() {
+            for (const view of [dialog.flickable, dialog.confirmation.contentItem.contentItem])
+                view.contentY = 0
         }
 
         function widgetEntry(name) {
@@ -402,6 +409,18 @@ Item {
             tryVerify(() => isInView(row("ValueText")))
             editor.reply(request, "refused")
             tryVerify(() => shown("ValueText", "feedbackHelp") !== "" && isInView(findChild(row("ValueText"), "feedbackHelp")))
+        }
+
+        function test_nextTestStartsAtTheTop() {
+            openDialog()
+            const flickable = dialog.flickable
+            tryVerify(() => flickable.contentHeight > flickable.height)
+            flickable.contentY = flickable.contentHeight - flickable.height
+            verify(!isInView(findChild(dialog.contentItem, "themeRow")))
+            cleanup()
+            openDialog()
+            compare(flickable.contentY, 0)
+            verify(isInView(findChild(dialog.contentItem, "themeRow")))
         }
 
         function test_resetSilencesALateReply() {

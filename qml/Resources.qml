@@ -62,12 +62,26 @@ QtObject {
         root.peaks = Peaks.foldPeaks(root.peaks, rates)
     }
 
+    function observeDisk() {
+        root.notePeaks(Peaks.diskRates(DiskMonitor.mounts))
+    }
+
+    function observeNetwork() {
+        root.notePeaks(Peaks.netRates(root.net.rows))
+    }
+
+    //? The monitors may have run for a while before anything needs this object
+    Component.onCompleted: {
+        root.observeDisk()
+        root.observeNetwork()
+    }
+
     readonly property Connections diskWatch: Connections {
         target: DiskMonitor
-        function onMountsChanged() { root.notePeaks(Peaks.diskRates(DiskMonitor.mounts)) }
+        function onMountsChanged() { root.observeDisk() }
     }
     readonly property Connections netWatch: Connections {
         target: root.net
-        function onRowsChanged() { root.notePeaks(Peaks.netRates(root.net.rows)) }
+        function onRowsChanged() { root.observeNetwork() }
     }
 }

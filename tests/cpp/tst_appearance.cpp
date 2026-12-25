@@ -1,4 +1,5 @@
 //? The application singletons together: stored choices, theme and layout files
+#include "../PrivateConfig.h"
 #include "Catalogue.h"
 #include "LayoutSchema.h"
 #include "PanelLayout.h"
@@ -59,6 +60,7 @@ class AppearanceTest : public QObject {
 
 private slots:
 	void initTestCase();
+	void privateConfigIsRequired();
 	void unknownStoredIdsAreKept();
 	void personalPathsAreClean();
 	void configHomeThroughLinks();
@@ -90,6 +92,25 @@ void AppearanceTest::initTestCase() {
 	stored.setValue(QStringLiteral("ui_theme_id"), QStringLiteral("future-x"));
 	stored.setValue(QStringLiteral("ui_layout_id"), QStringLiteral("future-y"));
 	stored.sync();
+}
+
+//? With a variable of its own, so the config of this run stays in place
+void AppearanceTest::privateConfigIsRequired() {
+	const char* variable = "VOSTOP_TEST_FOLDER";
+	const auto cleanup = qScopeGuard([variable] { qunsetenv(variable); });
+	const QTemporaryDir folder;
+	QVERIFY(folder.isValid());
+	const QTemporaryDir missing(folder.filePath(QStringLiteral("missing/config-XXXXXX")));
+	QVERIFY(!missing.isValid());
+	QVERIFY(PrivateConfig::pointTo(variable, missing).contains(missing.errorString()));
+	QVERIFY(!qEnvironmentVariableIsSet(variable));
+
+	QCOMPARE(PrivateConfig::pointTo(variable, folder), QString());
+	QCOMPARE(qEnvironmentVariable(variable), folder.path());
+	QCOMPARE(PrivateConfig::pointTo(variable, folder, QStringLiteral("/")), QString());
+	QCOMPARE(qEnvironmentVariable(variable), folder.path() + QLatin1Char('/'));
+	//? No variable can have this name
+	QVERIFY(!PrivateConfig::pointTo("VOSTOP=TEST", folder).isEmpty());
 }
 
 void AppearanceTest::unknownStoredIdsAreKept() {
@@ -310,7 +331,8 @@ void AppearanceTest::layoutFileWasNeverWritten() {
 int main(int argc, char* argv[]) {
 	//? Before any singleton exists: a private config folder
 	QTemporaryDir config;
-	qputenv("XDG_CONFIG_HOME", QFile::encodeName(config.path() + QLatin1Char('/')));
+	if (!PrivateConfig::use(config, QStringLiteral("/")))
+		return 1;
 	QDir().mkpath(configPath(QStringLiteral("themes")));
 	QDir().mkpath(configPath(QStringLiteral("layouts")));
 

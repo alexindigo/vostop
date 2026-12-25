@@ -12,9 +12,9 @@ QtObject {
 
     //? group -> {pages: [{title, icon, onSelect?}], initialIndex} of the layout
     //? being shown
-    property var groups: ({})
+    property var groups: Object.create(null)
     //? group -> index as last selected by the user, absent before that
-    property var selected: ({})
+    property var selected: Object.create(null)
 
     function pages(group) {
         return root.groups[group]?.pages ?? []
@@ -24,13 +24,15 @@ QtObject {
         return Pages.shownIndex(root.selected[group], root.groups[group], root.pages(group).length)
     }
 
+    function hasPage(group, index) {
+        return Pages.hasPage(root.groups, group, index)
+    }
+
     //? Whether the group now shows another page
     function select(group, index) {
-        if (root.pages(group)[index] === undefined || root.currentIndex(group) === index)
+        if (!root.hasPage(group, index) || root.currentIndex(group) === index)
             return false
-        const next = Object.assign({}, root.selected)
-        next[group] = index
-        root.selected = next
+        root.selected = Pages.withSelection(root.selected, group, index)
         return true
     }
 }

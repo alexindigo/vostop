@@ -1,8 +1,9 @@
 /*
  * vostop - what every process view shares: search, order, grouping, sections
  * and what is known about the selected process. Top's ProcessModel owns the
- * selection and the details; this keeps the lists and the choices around it,
- * so toolbars, tables and layouts agree.
+ * selection and reads the details; this keeps the lists and the choices
+ * around it, and the last details of the very process that was selected, so
+ * toolbars, tables and layouts agree.
  */
 #pragma once
 
@@ -42,6 +43,9 @@ class ProcView : public QObject {
 	//? Of the selected process only; unknown until they have been read
 	Q_PROPERTY(QStringList openFiles READ openFiles NOTIFY openFilesChanged FINAL)
 	Q_PROPERTY(bool openFilesKnown READ openFilesKnown NOTIFY openFilesChanged FINAL)
+	//? The last details read while it ran, named as in ProcessModel. Empty
+	//? until there are any; they stay when the process exits
+	Q_PROPERTY(QVariantMap details READ details NOTIFY detailsChanged FINAL)
 
 public:
 	//? Where the selection lives. `select` is also called for the process id
@@ -93,6 +97,7 @@ public:
 	QString selectedName() const { return m_selectedName; }
 	QStringList openFiles() const { return m_openFiles; }
 	bool openFilesKnown() const { return m_openFilesKnown; }
+	QVariantMap details() const { return m_details; }
 
 	//* {pid, name} of the selected process while it runs, else empty
 	Q_INVOKABLE QVariantMap selectedTarget() const;
@@ -105,6 +110,9 @@ public slots:
 	//* The selection has changed at its owner
 	void selectionMoved();
 	void openFilesRead(const QStringList& files);
+	//* Ignored when empty, and once the selected process has exited: the
+	//* reading then belongs to another process with the same id
+	void detailsRead(const QVariantMap& details);
 
 signals:
 	void filterChanged();
@@ -114,6 +122,7 @@ signals:
 	void sectionsChanged();
 	void selectionChanged();
 	void openFilesChanged();
+	void detailsChanged();
 
 private:
 	ProcSort::Order shownOrder() const { return ProcSort::effectiveOrder(m_order, m_gpuAvailable); }
@@ -122,6 +131,7 @@ private:
 	void refreshGpuAvailable();
 	void refreshSections();
 	void refreshSelected();
+	void replaceDetails(const QVariantMap& details);
 	QPersistentModelIndex findProcess(quint64 pid) const;
 
 	QAbstractItemModel* m_source;
@@ -142,6 +152,7 @@ private:
 	QString m_selectedName;
 	QStringList m_openFiles;
 	bool m_openFilesKnown = false;
+	QVariantMap m_details;
 	QPersistentModelIndex m_target;
 	bool m_restored = false;
 };

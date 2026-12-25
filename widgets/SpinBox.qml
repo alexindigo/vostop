@@ -46,16 +46,31 @@ FocusScope {
     }
 
     function change(number) {
+        if (!Number.isInteger(number))
+            return
         const next = Math.max(root.from, Math.min(root.to, number))
         if (next !== root.value && root.dispatch)
             root.dispatch("change", next)
+    }
+
+    //? The number a text means in a locale, or else in the C locale, as the
+    //? validator reads it. NaN when it is none
+    function numberIn(text, localeName) {
+        for (const name of [localeName, "C"]) {
+            try {
+                return Number.fromLocaleString(Qt.locale(name), text)
+            } catch (error) {
+                continue
+            }
+        }
+        return NaN
     }
 
     //? A complete number inside the range counts while typing, so an action
     //? next to the field never works with an older one
     function readTyped() {
         if (input.acceptableInput)
-            root.change(Number(input.text))
+            root.change(root.numberIn(input.text, numbers.locale))
     }
 
     FontMetrics {
@@ -130,6 +145,7 @@ FocusScope {
             clip: true
             inputMethodHints: Qt.ImhFormattedNumbersOnly
             validator: IntValidator {
+                id: numbers
                 bottom: root.from
                 top: root.to
             }

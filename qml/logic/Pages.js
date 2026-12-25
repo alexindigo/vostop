@@ -2,9 +2,9 @@
 
 //? {pages, initialIndex} by group name for a layout tree. The first pages node
 //? of a group names its pages and the one to start on; others with the same
-//? group follow along
+//? group follow along. Group names are free text, so the map inherits nothing
 function collectGroups(tree) {
-    const groups = {}
+    const groups = Object.create(null)
     visit(tree, groups)
     return groups
 }
@@ -28,6 +28,20 @@ function pageEntry(page) {
     if (page.onSelect !== undefined)
         entry.onSelect = page.onSelect
     return entry
+}
+
+//? Only a whole number within the group's pages names a page
+function hasPage(groups, group, index) {
+    if (typeof group !== "string" || !Number.isInteger(index))
+        return false
+    return index >= 0 && index < (groups[group]?.pages.length ?? 0)
+}
+
+//? A copy of the selections with this one changed. It inherits nothing either
+function withSelection(selected, group, index) {
+    const next = Object.assign(Object.create(null), selected)
+    next[group] = index
+    return next
 }
 
 //? The page to show, for the tabs and the renderer alike: the user's choice,

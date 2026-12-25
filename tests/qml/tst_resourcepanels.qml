@@ -2,7 +2,9 @@ import QtQuick
 import QtQuick.Layouts
 import QtTest
 import Vostop
+import Top
 import "../../qml/logic/LayoutTree.js" as LayoutTree
+import "../../qml/logic/Peaks.js" as Peaks
 import "LayoutFixture.js" as Fixture
 
 //? The resource panels with the live monitors. Readings differ between
@@ -50,11 +52,36 @@ TestCase {
         }
     }
 
+    //? The interfaces come last in a tick, and with every tick
+    SignalSpy {
+        id: ticks
+        target: NetIfacesModel
+        signalName: "modelReset"
+    }
+
+    Component {
+        id: interfacesComponent
+        ListModel {
+            ListElement {
+                name: "test0"
+                ipv4: "192.0.2.1"
+                ipv6: ""
+                connected: true
+                linkSpeed: 0
+                downSpeed: 209715200
+                upSpeed: 157286400
+                downTotal: 0
+                upTotal: 0
+            }
+        }
+    }
+
     function init() {
         failOnWarning(/TypeError|ReferenceError|Unable to assign|[Bb]inding loop|recursive rearrange/)
     }
 
     function cleanup() {
+        Resources.net.sourceModel = NetIfacesModel
         Settings.uiThemeId = "instrumental"
         Settings.uiColorScheme = "system"
     }
@@ -323,13 +350,46 @@ TestCase {
         tryVerify(() => Math.abs(cpu.width - mem.width) < 1 && cpu.width <= 201)
     }
 
+    //? A whole tick, from the processor to the interfaces. The first to end
+    //? may have begun earlier
+    function waitForTick() {
+        verify(ticks.valid)
+        const start = ticks.count
+        tryVerify(() => ticks.count >= start + 2, 20000)
+    }
+
+    //? A reading counts when it arrives and when it is there already, and a
+    //? slower one later leaves its peak
+    function test_networkPeaks() {
+        const model = createTemporaryObject(interfacesComponent, testCase)
+        Resources.net.sourceModel = model
+        compare(Resources.net.count, 1)
+        compare(Peaks.peakOf(Resources.peaks, "net.down.test0"), 209715200)
+        compare(Peaks.peakOf(Resources.peaks, "net.up.test0"), 157286400)
+        Resources.peaks = {}
+        Resources.observeNetwork()
+        compare(Peaks.peakOf(Resources.peaks, "net.down.test0"), 209715200)
+        model.setProperty(0, "downSpeed", 52428800)
+        compare(Resources.net.rows[0].downSpeed, 52428800)
+        compare(Peaks.peakOf(Resources.peaks, "net.down.test0"), 209715200)
+    }
+
+    function test_diskPeaks() {
+        waitForTick()
+        Resources.peaks = {}
+        Resources.observeDisk()
+        const rates = Peaks.diskRates(DiskMonitor.mounts)
+        for (const name in rates)
+            compare(Peaks.peakOf(Resources.peaks, name), Math.max(Peaks.floor, rates[name]), name)
+    }
+
     //? A tick must not build charts and rows anew
     function test_ticksKeepItems() {
         const shown = showPanel("CpuCard")
         const graph = findChild(shown.panel, "historyGraph")
         const bars = findChild(shown.panel, "coreBars").item
-        const samples = Resources.cpu.history.length
-        tryVerify(() => Resources.cpu.history.length > samples || samples >= 120, 20000)
+        verify(graph && bars)
+        waitForTick()
         compare(findChild(shown.panel, "historyGraph"), graph)
         compare(findChild(shown.panel, "coreBars").item, bars)
     }

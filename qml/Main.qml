@@ -9,9 +9,9 @@ ApplicationWindow {
     id: root
     width: 1400
     height: 950
-    //? Never let the window eat content: the width holds the least the layout needs, and what
-    //? does not fit the height scrolls, so only the shell's own parts count
-    minimumWidth: panelGrid.minimumWidth
+    //? Never let the window eat content: the width holds the least the layout and the footer
+    //? need, and what does not fit the height scrolls, so only the shell's own parts count
+    minimumWidth: Math.ceil(Math.max(panelGrid.minimumWidth, shellFooter.minimumWidth))
     minimumHeight: panelGrid.inset * 2 + shellFooter.implicitHeight
     visible: true
     title: "vostop"
@@ -75,9 +75,14 @@ ApplicationWindow {
     //? panel can never hide the way to fix it
     footer: RowLayout {
         id: shellFooter
+        //? Without the text, which shortens to nothing
+        readonly property real minimumWidth: problemLabel.Layout.leftMargin + shellFooter.spacing
+            + settingsButton.implicitWidth + settingsButton.Layout.rightMargin
         spacing: 8
 
         Label {
+            id: problemLabel
+            objectName: "problemLabel"
             Layout.fillWidth: true
             Layout.leftMargin: 8
             text: preferences.problemCount > 0
@@ -87,6 +92,7 @@ ApplicationWindow {
             elide: Text.ElideRight
         }
         Button {
+            id: settingsButton
             objectName: "settingsButton"
             Layout.rightMargin: 8
             Layout.bottomMargin: 4

@@ -29,7 +29,9 @@ Item {
     readonly property real sideInsets: root.insets.left + root.insets.right
 
     implicitWidth: Math.max(frame.implicitWidth, body.implicitWidth + root.sideInsets)
-    implicitHeight: body.implicitHeight + root.insets.top + root.insets.bottom
+    //? The frame's own height counts only when it is the error in its place
+    implicitHeight: Math.max(body.implicitHeight + root.insets.top + root.insets.bottom,
+        frame.failed ? frame.implicitHeight : 0)
 
     WidgetHost {
         id: frame

@@ -150,6 +150,7 @@ FocusScope {
                         Accessible.checkable: true
                         Accessible.checked: segment.isCurrent
                         Accessible.onPressAction: root.chooseOther(segment.index)
+                        Accessible.onToggleAction: root.chooseOther(segment.index)
 
                         Rectangle {
                             anchors.fill: parent

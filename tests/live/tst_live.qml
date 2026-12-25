@@ -54,13 +54,18 @@ Item {
             Settings.pollIntervalMs = usualInterval
         }
 
-        //? Runs `probe` before and after a tick that began in between. The
-        //? first tick to arrive may have begun earlier
+        //? A whole tick that begins from now on. The first to end may have
+        //? begun earlier
+        function waitForTick() {
+            const start = ticks.count
+            tryVerify(() => ticks.count >= start + 2, 20000)
+        }
+
+        //? Runs `probe` before and after a tick that began in between
         function around(probe) {
             wait(0)
             const before = probe()
-            const start = ticks.count
-            tryVerify(() => ticks.count >= start + 2, 20000)
+            waitForTick()
             return { before: before, after: probe() }
         }
 
@@ -87,13 +92,16 @@ Item {
         //? plus those started since
         function test_processCount() {
             const seen = around(() => LiveProbe.processes())
-            const shown = Number(findChild(findChild(layout, "cell0"), "text").text.replace(/\D/g, ""))
-            compare(shown, ProcessModel.totalProcs)
+            const counted = ProcessModel.totalProcs
+            const label = findChild(findChild(layout, "cell0"), "text").text
+            compare(label, Resources.statCells(["proc.count"])[0].text)
+            const number = counted.toLocaleString(Qt.locale(), "f", 0)
+            verify(label.endsWith(" " + number), label + " ends with " + number)
             const first = Object.keys(seen.before.pids)
             const steady = first.filter(pid => seen.after.pids[pid] === true).length
             const most = first.length + seen.after.forks - seen.before.forks
             verify(steady > 0)
-            verify(shown >= steady && shown <= most, steady + " <= " + shown + " <= " + most)
+            verify(counted >= steady && counted <= most, steady + " <= " + counted + " <= " + most)
         }
 
         //? Text of a named item inside a named part of the layout, undefined
@@ -148,11 +156,10 @@ Item {
             if (early < 120)
                 tryVerify(() => chartSamples().length > early, 20000)
             tryVerify(() => chartSamples().length === 120, 120000)
-            const full = JSON.stringify(chartSamples())
-            tryVerify(() => {
-                compare(chartSamples().length, 120)
-                return JSON.stringify(chartSamples()) !== full
-            }, 60000, "new readings push out the oldest")
+            //? Equal readings are fine, as long as the chart has the newest
+            waitForTick()
+            compare(chartSamples().length, 120)
+            compare(JSON.stringify(chartSamples()), JSON.stringify(Resources.cpu.history))
         }
     }
 }
