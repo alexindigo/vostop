@@ -57,6 +57,18 @@ QT_END_NAMESPACE
 	X(bool, procIoReads, "proc_io_reads", true) \
 	X(bool, gpuFdinfoWalk, "gpu_fdinfo_walk", true)
 
+//? vostop-only preferences - OUTSIDE SETTINGS_DSL: that list is forwarded to
+//? TopConfig::set_##Name, and these keys do not exist library-side (DSL
+//? membership = compile break). Unknown stored ids are kept as they are;
+//? their readers fall back without writing.
+#define UI_SETTINGS_DSL \
+	X(bool, netHideDocker, "net_hide_docker", true) \
+	X(QString, uiThemeId, "ui_theme_id", "instrumental") \
+	X(QString, uiColorScheme, "ui_color_scheme", "system") \
+	X(QString, uiLayoutId, "ui_layout_id", "auto") \
+	X(QString, uiProcSort, "ui_proc_sort", "") \
+	X(bool, uiProcSortDescending, "ui_proc_sort_descending", true)
+
 class Settings : public QObject {
 	Q_OBJECT
 	QML_SINGLETON
@@ -65,13 +77,11 @@ class Settings : public QObject {
 #define X(type, Name, key, def) \
 	Q_PROPERTY(type Name READ Name WRITE set_##Name NOTIFY Name##Changed FINAL)
 	SETTINGS_DSL
+	UI_SETTINGS_DSL
 #undef X
 
-	//? vostop-only display prefs — standalone properties OUTSIDE the DSL:
-	//? loadCache/setters forward every DSL key into TopConfig::set_##Name,
-	//? and these keys don't exist library-side (DSL membership = compile
-	//? break). The collector never sees them; vostop persists them itself.
-	Q_PROPERTY(bool netHideDocker READ netHideDocker WRITE set_netHideDocker NOTIFY netHideDockerChanged FINAL)
+	//? Why the last change could not be saved, empty when it was
+	Q_PROPERTY(QString storageError READ storageError NOTIFY storageErrorChanged FINAL)
 
 public:
 	static Settings* instance();
@@ -87,17 +97,18 @@ public:
 	type Name() const { return m_cache.value(QStringLiteral(key)).value<type>(); } \
 	void set_##Name(const type& v);
 	SETTINGS_DSL
+	UI_SETTINGS_DSL
 #undef X
 
-	bool netHideDocker() const { return m_cache.value(QStringLiteral("net_hide_docker")).value<bool>(); }
-	void set_netHideDocker(const bool& v);
+	QString storageError() const { return m_storageError; }
 
 signals:
 #define X(type, Name, key, def) void Name##Changed();
 	SETTINGS_DSL
+	UI_SETTINGS_DSL
 #undef X
 
-	void netHideDockerChanged();
+	void storageErrorChanged();
 
 private:
 	explicit Settings(QObject* parent = nullptr);
@@ -106,4 +117,5 @@ private:
 
 	QVariantHash m_cache;
 	mutable QReadWriteLock m_lock;
+	QString m_storageError;
 };

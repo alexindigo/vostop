@@ -1,0 +1,166 @@
+{
+  "direction": "cols",
+  "gap": 8,
+  "children": [
+    {
+      "direction": "grid",
+      "maxColumns": 2,
+      "gap": 8,
+      "grow": 0,
+      "children": [
+        {
+          "direction": "rows",
+          "gap": 12,
+          "grow": 0,
+          "minWidth": 480,
+          "children": [
+            { "source": "Heading", "grow": 0, "props": { "title": "vostop", "subtitle": "All processes" } },
+            { "source": "PageTabs", "minWidth": 380, "props": { "group": "am" } }
+          ]
+        },
+        {
+          "source": "ProcessToolbar",
+          "grow": 0,
+          "minWidth": 480,
+          "props": {
+            "items": ["endTask", "info", { "item": "view", "presentation": "menu" }, "pause", "hideKernel", "filter"]
+          }
+        }
+      ]
+    },
+    {
+      "source": "ProcessTable",
+      "minHeight": 200,
+      "props": {
+        "columns": ["name", "cpu", "memory", "threads", "read", "write", "state", "pid", "ppid", "user", "gpu"]
+      }
+    },
+    { "source": "ProcessDetail", "grow": 0 },
+    {
+      "group": "am",
+      "bar": "none",
+      "grow": 0,
+      "minHeight": 200,
+      "pages": [
+        {
+          "title": "CPU",
+          "onSelect": { "action": "proc.sort", "arg": "cpu" },
+          "child": {
+            "direction": "grid",
+            "maxColumns": 2,
+            "gap": 8,
+            "children": [
+              {
+                "source": "History",
+                "title": "CPU load",
+                "props": { "series": ["cpu"], "coreBars": true },
+                "minWidth": 400
+              },
+              {
+                "direction": "grid",
+                "maxColumns": 2,
+                "gap": 8,
+                "minWidth": 400,
+                "children": [
+                  {
+                    "source": "StatList",
+                    "title": "CPU",
+                    "minWidth": 180,
+                    "props": { "stats": ["cpu.usage", "cpu.speed", "cpu.load", "cpu.uptime"] }
+                  },
+                  {
+                    "source": "StatList",
+                    "title": "Activity",
+                    "minWidth": 180,
+                    "props": { "stats": ["proc.count", "proc.threads", "cpu.handles", "cpu.cores"] }
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "title": "Memory",
+          "onSelect": { "action": "proc.sort", "arg": "memory" },
+          "child": {
+            "direction": "grid",
+            "maxColumns": 2,
+            "gap": 8,
+            "children": [
+              {
+                "source": "History",
+                "title": "Memory and swap",
+                "props": { "series": ["mem", "swap"], "memoryBar": true },
+                "minWidth": 400
+              },
+              {
+                "direction": "grid",
+                "maxColumns": 2,
+                "gap": 8,
+                "minWidth": 400,
+                "children": [
+                  {
+                    "source": "StatList",
+                    "title": "Memory",
+                    "minWidth": 180,
+                    "props": { "stats": ["mem.used", "mem.cached", "mem.free", "mem.swap"] }
+                  },
+                  {
+                    "source": "StatList",
+                    "title": "Totals",
+                    "minWidth": 180,
+                    "props": { "stats": ["mem.total", "mem.available", "mem.commit", "mem.slab"] }
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "title": "Disk",
+          "child": {
+            "direction": "grid",
+            "maxColumns": 2,
+            "gap": 8,
+            "children": [
+              { "source": "MountList", "title": "Mounts", "props": { "visibleMounts": 3 }, "minWidth": 400 },
+              {
+                "source": "StatList",
+                "title": "Activity",
+                "props": {
+                  "stats": ["disk.usage", "disk.read", "disk.write", "disk.activity"],
+                  "emptyText": "no mounts"
+                },
+                "minWidth": 400
+              }
+            ]
+          }
+        },
+        {
+          "title": "Network",
+          "child": {
+            "direction": "grid",
+            "maxColumns": 2,
+            "gap": 8,
+            "children": [
+              {
+                "source": "IfaceList",
+                "title": "Interfaces",
+                "props": { "arrangement": "stacked" },
+                "minWidth": 400
+              },
+              {
+                "source": "StatList",
+                "title": "Activity",
+                "props": { "stats": ["net.rates", "net.total"], "emptyText": "no active interfaces" },
+                "minWidth": 400
+              }
+            ]
+          }
+        },
+        { "title": "GPU", "child": { "source": "GpuList", "title": "GPU" } },
+        { "title": "Sensors", "child": { "source": "SensorList", "title": "Temps & Power" } }
+      ]
+    }
+  ]
+}

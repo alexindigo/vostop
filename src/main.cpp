@@ -1,6 +1,7 @@
 #include <QGuiApplication>
 #include <QQmlApplicationEngine>
 #include <QLoggingCategory>
+#include <QQuickStyle>
 
 #include "backend/Settings.h"
 
@@ -16,6 +17,9 @@ int main(int argc, char *argv[])
     //? The collector engine (topqml's TopEngine) starts lazily on the first
     //? Top singleton touch — no wiring here. Snapshot metatypes, the worker
     //? thread, and the monitor connections all live in the library now.
+
+    //? Basic is the style that takes its colors from the palette Main.qml sets
+    QQuickStyle::setStyle(QStringLiteral("Basic"));
 
     QQmlApplicationEngine engine;
     engine.load(QUrl(QStringLiteral("qrc:/qt/qml/Vostop/qml/Main.qml")));

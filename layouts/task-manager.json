@@ -1,0 +1,151 @@
+{
+  "direction": "cols",
+  "gap": 4,
+  "children": [
+    {
+      "source": "MenuBar",
+      "grow": 0,
+      "props": {
+        "menus": [
+          {
+            "title": "File",
+            "items": [{ "text": "Preferences...", "action": "app.preferences" }, { "text": "Exit", "action": "app.quit" }]
+          },
+          {
+            "title": "Options",
+            "items": [
+              { "text": "Hide kernel threads", "action": "proc.hideKernel" },
+              { "text": "Pause", "action": "proc.pause" }
+            ]
+          },
+          {
+            "title": "View",
+            "items": [
+              { "text": "Grouped", "action": "proc.view", "arg": "grouped" },
+              { "text": "Details", "action": "proc.view", "arg": "details" }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "group": "tm",
+      "bar": "top",
+      "initialIndex": 2,
+      "pages": [
+        {
+          "title": "Applications",
+          "child": {
+            "direction": "cols",
+            "gap": 8,
+            "children": [
+              { "source": "ProcessToolbar", "grow": 0, "props": { "items": ["filter"] } },
+              { "source": "ProcessTable", "minHeight": 200, "props": { "category": "apps" } },
+              { "source": "ProcessDetail", "grow": 0, "title": "Selected process" }
+            ]
+          }
+        },
+        {
+          "title": "Processes",
+          "child": {
+            "direction": "cols",
+            "gap": 8,
+            "children": [
+              {
+                "source": "ProcessToolbar",
+                "grow": 0,
+                "props": { "items": ["filter", { "item": "view", "presentation": "inline" }, "hideKernel", "pause"] }
+              },
+              { "source": "ProcessTable", "minHeight": 200 },
+              { "source": "ProcessDetail", "grow": 0, "title": "Selected process" }
+            ]
+          }
+        },
+        {
+          "title": "Performance",
+          "child": {
+            "direction": "cols",
+            "gap": 8,
+            "children": [
+              {
+                "direction": "rows",
+                "gap": 8,
+                "children": [
+                  {
+                    "direction": "cols",
+                    "grow": 0,
+                    "gap": 8,
+                    "children": [
+                      { "source": "Meter", "title": "CPU Usage", "props": { "metric": "cpu" } },
+                      { "source": "Meter", "title": "Mem Usage", "props": { "metric": "mem" } }
+                    ]
+                  },
+                  {
+                    "direction": "cols",
+                    "gap": 8,
+                    "children": [
+                      { "source": "History", "title": "CPU Usage History", "props": { "series": ["cpu"] } },
+                      { "source": "History", "title": "Memory Usage History", "props": { "series": ["mem", "swap"] } }
+                    ]
+                  }
+                ]
+              },
+              {
+                "direction": "grid",
+                "maxColumns": 3,
+                "gap": 8,
+                "grow": 0,
+                "children": [
+                  {
+                    "source": "StatList",
+                    "title": "CPU",
+                    "minWidth": 320,
+                    "props": {
+                      "stats": [
+                        "cpu.usage",
+                        "cpu.speed",
+                        "cpu.load",
+                        "cpu.uptime",
+                        "proc.count",
+                        "proc.threads",
+                        "cpu.handles"
+                      ],
+                      "coreBars": true
+                    }
+                  },
+                  {
+                    "source": "StatList",
+                    "title": "Memory",
+                    "minWidth": 320,
+                    "props": {
+                      "stats": [
+                        "mem.total",
+                        "mem.used",
+                        "mem.available",
+                        "mem.cached",
+                        "mem.free",
+                        "mem.swap",
+                        "mem.commit",
+                        "mem.slab"
+                      ]
+                    }
+                  },
+                  { "source": "MountList", "title": "Disk", "minWidth": 320, "props": { "visibleMounts": 3 } },
+                  {
+                    "source": "IfaceList",
+                    "title": "Network",
+                    "minWidth": 320,
+                    "props": { "arrangement": "stacked", "totals": true }
+                  },
+                  { "source": "GpuList", "title": "GPU", "minWidth": 320 },
+                  { "source": "SensorList", "title": "Temps & Power", "minWidth": 320 }
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    },
+    { "source": "StatusBar", "grow": 0, "props": { "cells": ["proc.count", "cpu.usage", "mem.usage"] } }
+  ]
+}
