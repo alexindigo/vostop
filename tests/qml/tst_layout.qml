@@ -82,6 +82,23 @@ TestCase {
         return findChild(layout, "probe-" + label)
     }
 
+    //? Runs the checks while the shared Frame.qml is malformed. A failed check
+    //? must not leave it broken for the tests after it
+    function withBrokenFrame(frame, whileBroken) {
+        const original = ConfigFiles.read("widgets/Frame.qml")
+        verify(original !== "")
+        ignoreWarning(/Frame\.qml/)
+        try {
+            verify(ConfigFiles.save("widgets/Frame.qml", "import QtQuick\nItem {\n"))
+            tryVerify(() => frame.failed)
+            whileBroken()
+        } finally {
+            verify(ConfigFiles.save("widgets/Frame.qml", original))
+            compare(ConfigFiles.read("widgets/Frame.qml"), original)
+            tryVerify(() => !frame.failed)
+        }
+    }
+
     //? Position and size inside the content area
     function box(layout, item) {
         const at = item.mapToItem(layout, 0, 0)
@@ -409,13 +426,7 @@ TestCase {
         const layout = show(Fixture.probe("a", {}, { title: "Memory" }))
         const panel = probe(layout, "a")
         const frame = findChild(layout, "frame")
-        const original = ConfigFiles.read("widgets/Frame.qml")
-        verify(original !== "")
-        ignoreWarning(/Frame\.qml/)
-        verify(ConfigFiles.save("widgets/Frame.qml", "import QtQuick\nItem {\n"))
-        tryVerify(() => frame.failed)
-        verify(!panel.visible)
-        verify(ConfigFiles.save("widgets/Frame.qml", original))
+        withBrokenFrame(frame, () => verify(!panel.visible))
         tryVerify(() => !frame.failed && panel.visible)
         compare(probe(layout, "a"), panel)
     }
@@ -433,15 +444,11 @@ TestCase {
         tryCompare(frame, "height", compact)
         const tile = findChild(frame, "errorTile")
         verify(compact < tile.implicitHeight)
-        const original = ConfigFiles.read("widgets/Frame.qml")
-        verify(original !== "")
-        ignoreWarning(/Frame\.qml/)
-        verify(ConfigFiles.save("widgets/Frame.qml", "import QtQuick\nItem {\n"))
-        tryVerify(() => frame.failed)
-        tryCompare(tile, "height", tile.implicitHeight)
-        tryCompare(rest, "height", 400 - tile.implicitHeight)
-        verify(tile.visible && !panel.visible)
-        verify(ConfigFiles.save("widgets/Frame.qml", original))
+        withBrokenFrame(frame, () => {
+            tryCompare(tile, "height", tile.implicitHeight)
+            tryCompare(rest, "height", 400 - tile.implicitHeight)
+            verify(tile.visible && !panel.visible)
+        })
         tryVerify(() => !frame.failed && panel.visible)
         tryCompare(frame, "height", compact)
     }

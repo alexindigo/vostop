@@ -63,17 +63,6 @@ QFileInfoList listFiles(const QString& dir, const QString& suffix) {
 	return QDir(dir).entryInfoList({QLatin1Char('*') + suffix}, QDir::Files | QDir::System, QDir::Name);
 }
 
-//? Canonical path of the folder, or of the nearest one above it that exists
-QString existingFolder(QString path) {
-	while (!QFileInfo(path).isDir()) {
-		const QString parent = QFileInfo(path).path();
-		if (parent == path)
-			return {};
-		path = parent;
-	}
-	return QFileInfo(path).canonicalFilePath();
-}
-
 //? Objects, arrays and functions stay the same JavaScript values
 QVariantMap inputMap(const QJSValue& inputs) {
 	QVariantMap map;
@@ -151,14 +140,37 @@ QStringList linkFolders(const QString& root, const QString& fileName) {
 		if (folder.startsWith(rootPath + QLatin1Char('/')) && !folders.contains(folder))
 			folders.append(folder);
 	};
-	const QString resolved = resolveUnder(root, fileName);
-	if (!resolved.isEmpty())
-		add(QFileInfo(resolved).path());
-	QFileInfo file(rootPath + QLatin1Char('/') + fileName);
-	for (int links = 0; links < kMaxLinks && file.isSymLink(); ++links) {
-		file.setFile(file.symLinkTarget());
-		add(existingFolder(file.path()));
+	//? One segment at a time, as the system does, so the folder reached so far
+	//? is always canonical and exists
+	QString folder = rootPath;
+	QStringList pending = fileName.split(QLatin1Char('/'), Qt::SkipEmptyParts);
+	int links = 0;
+	while (!pending.isEmpty()) {
+		const QString segment = pending.takeFirst();
+		if (segment == QLatin1String("."))
+			continue;
+		if (segment == QLatin1String("..")) {
+			folder = QFileInfo(folder).path();
+			continue;
+		}
+		const QFileInfo entry(QDir(folder).filePath(segment));
+		if (entry.isSymLink()) {
+			add(folder);
+			if (++links > kMaxLinks)
+				break;
+			//? As written: symLinkTarget would shorten "link/.." as mere text
+			const QString target = entry.readSymLink();
+			if (QDir::isAbsolutePath(target))
+				folder = QDir::rootPath();
+			pending = target.split(QLatin1Char('/'), Qt::SkipEmptyParts) + pending;
+		} else if (!pending.isEmpty() && entry.isDir()) {
+			folder = entry.filePath();
+		} else {
+			break;
+		}
 	}
+	//? The parent of the file, or the nearest folder to a missing part
+	add(folder);
 	return folders;
 }
 

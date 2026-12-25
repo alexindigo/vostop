@@ -97,6 +97,10 @@ private slots:
 	void repeatedAtomicSavesAreSeen();
 	void addAndRemoveAreSeen();
 	void linkFoldersStayInsideRoot();
+	void linkFoldersFollowDirectoryLinks();
+	void linkFoldersStopAtTheLinkLimit();
+	void directoryLinkRetargetIsSeen_data();
+	void directoryLinkRetargetIsSeen();
 	void nestedLinkTargetRecovers_data();
 	void nestedLinkTargetRecovers();
 	void failuresAreListedAndCleared();
@@ -407,6 +411,135 @@ void CatalogueTest::linkFoldersStayInsideRoot() {
 	QCOMPARE(folders(QStringLiteral("Out.qml")), QStringList());
 	QCOMPARE(folders(QStringLiteral("OutLost.qml")), QStringList());
 	QCOMPARE(folders(QStringLiteral("Loop.qml")), QStringList());
+}
+
+void CatalogueTest::linkFoldersFollowDirectoryLinks() {
+	const QString root = config(kWidgets);
+	const QString outside = m_dir->filePath(QStringLiteral("outside"));
+	QVERIFY(writeFile(root + QStringLiteral("/v1/sub/Own.qml"), "one"));
+	QVERIFY(writeFile(root + QStringLiteral("/v1/Own.qml"), "beside sub"));
+	QVERIFY(writeFile(outside + QStringLiteral("/Own.qml"), "outside"));
+	QVERIFY(QDir().mkpath(root + QStringLiteral("/parts")));
+	QVERIFY(QDir().mkpath(root + QStringLiteral("/hops")));
+	const QString canonical = QFileInfo(root).canonicalFilePath();
+	const auto link = [&](const QString& target, const QString& name) {
+		return QFile::link(target, root + QLatin1Char('/') + name);
+	};
+	QVERIFY(link(QStringLiteral("../v1"), QStringLiteral("parts/current")));
+	QVERIFY(link(QStringLiteral("../parts/current"), QStringLiteral("hops/next")));
+	QVERIFY(link(canonical + QStringLiteral("/parts/current/sub"), QStringLiteral("hops/absolute")));
+	QVERIFY(link(QStringLiteral("../gone"), QStringLiteral("parts/broken")));
+	QVERIFY(link(QStringLiteral("../hops/loop"), QStringLiteral("parts/loop")));
+	QVERIFY(link(QStringLiteral("../parts/loop"), QStringLiteral("hops/loop")));
+	QVERIFY(link(outside, QStringLiteral("parts/out")));
+	QVERIFY(link(QStringLiteral("parts/current/sub/Own.qml"), QStringLiteral("Relative.qml")));
+	QVERIFY(link(QStringLiteral("hops/next/sub/Own.qml"), QStringLiteral("Chain.qml")));
+	QVERIFY(link(QStringLiteral("hops/absolute/Own.qml"), QStringLiteral("Absolute.qml")));
+	QVERIFY(link(QStringLiteral("hops/absolute/../Own.qml"), QStringLiteral("Parent.qml")));
+	QVERIFY(link(QStringLiteral("parts/current/gone/Own.qml"), QStringLiteral("Lost.qml")));
+	QVERIFY(link(QStringLiteral("parts/broken/Own.qml"), QStringLiteral("Broken.qml")));
+	QVERIFY(link(QStringLiteral("parts/loop/Own.qml"), QStringLiteral("Loop.qml")));
+	QVERIFY(link(QStringLiteral("parts/out/Own.qml"), QStringLiteral("Out.qml")));
+
+	const QString hops = canonical + QStringLiteral("/hops");
+	const QString parts = canonical + QStringLiteral("/parts");
+	const QString first = canonical + QStringLiteral("/v1");
+	const QString sub = first + QStringLiteral("/sub");
+	const auto folders = [&](const QString& name) {
+		QStringList found = CataloguePaths::linkFolders(root, name);
+		found.sort();
+		return found;
+	};
+	QCOMPARE(folders(QStringLiteral("Relative.qml")), (QStringList{parts, sub}));
+	QCOMPARE(folders(QStringLiteral("Chain.qml")), (QStringList{hops, parts, sub}));
+	QCOMPARE(folders(QStringLiteral("Absolute.qml")), (QStringList{hops, parts, sub}));
+	//? ".." after a link is the parent of the folder the link leads to
+	QCOMPARE(CataloguePaths::resolveUnder(root, QStringLiteral("Parent.qml")), first + QStringLiteral("/Own.qml"));
+	QCOMPARE(folders(QStringLiteral("Parent.qml")), (QStringList{hops, parts, first}));
+	QCOMPARE(folders(QStringLiteral("Lost.qml")), (QStringList{parts, first}));
+	QCOMPARE(folders(QStringLiteral("Broken.qml")), QStringList{parts});
+	QCOMPARE(folders(QStringLiteral("Loop.qml")), (QStringList{hops, parts}));
+	//? The link itself is inside and can be turned back, its target is not watched
+	QCOMPARE(CataloguePaths::resolveUnder(root, QStringLiteral("Out.qml")), QString());
+	QCOMPARE(folders(QStringLiteral("Out.qml")), QStringList{parts});
+}
+
+void CatalogueTest::linkFoldersStopAtTheLinkLimit() {
+	const QString root = config(kWidgets);
+	QVERIFY(writeFile(root + QStringLiteral("/deep/Last.qml"), "last"));
+	QVERIFY(QDir().mkpath(root + QStringLiteral("/hops")));
+	//? Linux follows 40 links: hops/40 to hops/1, and one more is too many
+	QVERIFY(QFile::link(QStringLiteral("../deep"), root + QStringLiteral("/hops/1")));
+	for (int i = 2; i <= 40; ++i)
+		QVERIFY(QFile::link(QString::number(i - 1), root + QStringLiteral("/hops/%1").arg(i)));
+	QVERIFY(QFile::link(QStringLiteral("hops/39/Last.qml"), root + QStringLiteral("/Most.qml")));
+	QVERIFY(QFile::link(QStringLiteral("hops/40/Last.qml"), root + QStringLiteral("/TooMany.qml")));
+
+	const QString canonical = QFileInfo(root).canonicalFilePath();
+	const QString hops = canonical + QStringLiteral("/hops");
+	const QString deep = canonical + QStringLiteral("/deep");
+	QCOMPARE(CataloguePaths::resolveUnder(root, QStringLiteral("Most.qml")), deep + QStringLiteral("/Last.qml"));
+	QCOMPARE(CataloguePaths::linkFolders(root, QStringLiteral("Most.qml")), (QStringList{hops, deep}));
+	QCOMPARE(CataloguePaths::resolveUnder(root, QStringLiteral("TooMany.qml")), QString());
+	QCOMPARE(CataloguePaths::linkFolders(root, QStringLiteral("TooMany.qml")), QStringList{hops});
+}
+
+void CatalogueTest::directoryLinkRetargetIsSeen_data() {
+	QTest::addColumn<QString>("kind");
+	const QStringList kinds = CataloguePaths::kinds();
+	for (const QString& kind : kinds)
+		QTest::newRow(qPrintable(kind)) << kind;
+}
+
+void CatalogueTest::directoryLinkRetargetIsSeen() {
+	QFETCH(QString, kind);
+	const QString name = QStringLiteral("Probe");
+	const QString file = QLatin1Char('/') + name + CataloguePaths::fileSuffix(kind);
+	const QString first = config(kind + QStringLiteral("/v1")) + file;
+	const QString second = config(kind + QStringLiteral("/v2")) + file;
+	const QString current = config(kind + QStringLiteral("/parts/current"));
+	QVERIFY(writeFile(first, "one"));
+	QVERIFY(writeFile(second, "two"));
+	QVERIFY(QDir().mkpath(config(kind + QStringLiteral("/parts"))));
+	QVERIFY(QFile::link(QStringLiteral("../v1"), current));
+	QVERIFY(QFile::link(QStringLiteral("parts/current") + file, config(kind + file)));
+	const QString firstPath = QFileInfo(first).canonicalFilePath();
+	const QString secondPath = QFileInfo(second).canonicalFilePath();
+	open();
+	const auto content = [&] {
+		QString error;
+		return m_catalogue->read(kind, name, &error);
+	};
+	QCOMPARE(m_catalogue->resolve(kind, name), firstPath);
+	QCOMPARE(content(), QByteArray("one"));
+	//? A rescan still pending from the start would hide a missing watch
+	QTest::qWait(kQuietMs);
+
+	QSignalSpy changed(m_catalogue.get(), &Catalogue::resourceChanged);
+	const QUrl before = m_catalogue->sourceUrl(kind, name);
+	QVERIFY(QFile::remove(current));
+	QVERIFY(QFile::link(QStringLiteral("../v2"), current));
+	QTRY_COMPARE(m_catalogue->resolve(kind, name), secondPath);
+	QVERIFY(m_catalogue->sourceUrl(kind, name) != before);
+	QCOMPARE(content(), QByteArray("two"));
+	QVERIFY(!changed.isEmpty());
+	for (const QList<QVariant>& arguments : std::as_const(changed)) {
+		QCOMPARE(arguments.at(0).toString(), kind);
+		QCOMPARE(arguments.at(1).toString(), name);
+	}
+	QCOMPARE(readFile(first), QByteArray("one"));
+	QCOMPARE(readFile(second), QByteArray("two"));
+
+	//? The link goes away for a while, and comes back to the first folder
+	QTest::qWait(kQuietMs);
+	QVERIFY(QFile::remove(current));
+	QTRY_COMPARE(m_catalogue->resolve(kind, name), QString());
+	QVERIFY(hasProblem(kind, name));
+	QTest::qWait(kQuietMs);
+	QVERIFY(QFile::link(QStringLiteral("../v1"), current));
+	QTRY_COMPARE(m_catalogue->resolve(kind, name), firstPath);
+	QCOMPARE(content(), QByteArray("one"));
+	QVERIFY(!hasProblem(kind, name));
 }
 
 void CatalogueTest::nestedLinkTargetRecovers_data() {
