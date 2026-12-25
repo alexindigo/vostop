@@ -1,179 +1,457 @@
 /*
- * vostop — grouped process presentation (implementation).
+ * vostop - process lists (implementation).
  */
 #include "ProcGrouped.h"
 
-#include "Settings.h"
+#include "ProcView.h"
 
-#include <topqml/ProcessModel.h>
 #include <topqml/ProcFilterProxyModel.h>
 
-#include <QLoggingCategory>
 #include <QQmlEngine>
 
-Q_LOGGING_CATEGORY(vostopGrouped, "vostop.grouped")
+#include <algorithm>
+#include <utility>
 
-ProcCategoryProxy::ProcCategoryProxy(QObject* parent)
-	: QSortFilterProxyModel(parent) {}
+namespace {
 
-void ProcCategoryProxy::setCategory(int category) {
-	if (m_category == category)
-		return;
+//? Values of a header, and of a process that is just going away: every role
+//? has one, because views assign them to typed properties
+QVariant placeholder(int role) {
+	switch (role) {
+	case GroupedProcModel::NameRole:
+	case GroupedProcModel::CmdRole:
+	case GroupedProcModel::UserRole:
+	case GroupedProcModel::ProcessStateRole:
+		return QString();
+	case GroupedProcModel::ReadRateRole:
+	case GroupedProcModel::WriteRateRole:
+	case GroupedProcModel::GpuPctRole:
+		return -1.0;
+	case GroupedProcModel::PidRole:
+	case GroupedProcModel::CpuPctRole:
+	case GroupedProcModel::MemBytesRole:
+	case GroupedProcModel::ThreadsRole:
+	case GroupedProcModel::PpidRole:
+	case GroupedProcModel::CategoryRole:
+		return 0;
+	}
+	return {};
+}
+
+//? The same for the first release's roles, with the types of ProcessModel and
+//? the values of an empty row there. Nothing for a role it does not answer
+QVariant topPlaceholder(int role) {
+	switch (role) {
+	case Qt::DisplayRole: //? the name column
+	case ProcessModel::NameRole:
+	case ProcessModel::CmdRole:
+	case ProcessModel::UserRole:
+		return QString();
+	case ProcessModel::StateRole:
+		return QChar(QLatin1Char('0'));
+	case ProcessModel::CpuPctRole:
+	case ProcessModel::IoReadRateRole:
+	case ProcessModel::IoWriteRateRole:
+		return 0.0;
+	case ProcessModel::PidRole:
+	case ProcessModel::MemBytesRole:
+	case ProcessModel::ThreadsRole:
+	case ProcessModel::PpidRole:
+		return QVariant::fromValue<qulonglong>(0);
+	case ProcessModel::IoKnownRole:
+		return false;
+	}
+	return {};
+}
+
+//? What a ProcessModel column is sorted by, empty for another number
+QString columnSortKey(int column) {
+	switch (column) {
+	case ProcessModel::NameCol: return ProcSort::keyName(ProcSort::Key::Name);
+	case ProcessModel::CpuCol: return ProcSort::keyName(ProcSort::Key::Cpu);
+	case ProcessModel::MemCol: return ProcSort::keyName(ProcSort::Key::Memory);
+	case ProcessModel::UserCol: return ProcSort::keyName(ProcSort::Key::User);
+	case ProcessModel::ThreadsCol: return ProcSort::keyName(ProcSort::Key::Threads);
+	case ProcessModel::StateCol: return ProcSort::keyName(ProcSort::Key::State);
+	case ProcessModel::PpidCol: return ProcSort::keyName(ProcSort::Key::Ppid);
+	case ProcessModel::GpuCol: return ProcSort::keyName(ProcSort::Key::Gpu);
+	}
+	return {};
+}
+
+bool matches(const QModelIndex& source, const QString& filter) {
+	if (filter.isEmpty())
+		return true;
+	return ProcFilterProxyModel::matchesFilterRow(source.data(ProcessModel::PidRole).toULongLong(),
+		source.data(ProcessModel::NameRole).toString().toStdString(),
+		source.data(ProcessModel::CmdRole).toString().toStdString(),
+		source.data(ProcessModel::UserRole).toString().toStdString(), filter.toStdString());
+}
+
+}
+
+ProcCategoryProxy::ProcCategoryProxy(int category, QObject* parent)
+	: QSortFilterProxyModel(parent), m_category(category) {
+	sort(0, Qt::DescendingOrder);
+}
+
+//? False when it is the same filter
+bool ProcCategoryProxy::replaceFilter(QString& current, const QString& filter) {
+	if (current == filter)
+		return false;
 	beginFilterChange();
-	m_category = category;
-	emit categoryChanged();
+	current = filter;
 	endFilterChange(QSortFilterProxyModel::Direction::Rows);
+	return true;
+}
+
+void ProcCategoryProxy::setGlobalFilter(const QString& filter) {
+	replaceFilter(m_globalFilter, filter);
 }
 
 void ProcCategoryProxy::setSectionFilter(const QString& filter) {
-	if (m_sectionFilter == filter)
-		return;
-	m_sectionFilter = filter;
-	setFilterFixedString(filter); //? filterAcceptsRow does the real matching
-	emit sectionFilterChanged();
+	if (replaceFilter(m_sectionFilter, filter))
+		emit sectionFilterChanged();
 }
 
-void ProcCategoryProxy::sortBy(int column, bool descending) {
-	setSortRole(Qt::DisplayRole);
-	sort(column, descending ? Qt::DescendingOrder : Qt::AscendingOrder);
+//? The proxy only knows a column and a direction, so another reading in the
+//? same direction needs a push
+void ProcCategoryProxy::setOrder(const ProcSort::Order& order) {
+	if (m_order == order)
+		return;
+	m_order = order;
+	const Qt::SortOrder direction = order.descending ? Qt::DescendingOrder : Qt::AscendingOrder;
+	if (sortOrder() == direction)
+		invalidate();
+	else
+		sort(0, direction);
 }
 
 bool ProcCategoryProxy::filterAcceptsRow(int sourceRow, const QModelIndex& sourceParent) const {
-	const auto model = qobject_cast<const ProcessModel*>(sourceModel());
-	if (not model)
+	const QModelIndex source = sourceModel()->index(sourceRow, 0, sourceParent);
+	if (m_category != AllCategories && source.data(ProcessModel::CategoryRole).toInt() != m_category)
 		return false;
-	const QModelIndex idx = model->index(sourceRow, 0, sourceParent);
-	if (model->data(idx, ProcessModel::CategoryRole).toInt() != m_category)
-		return false;
-	if (m_sectionFilter.isEmpty())
-		return true;
-	const auto pid = model->data(idx, ProcessModel::PidRole).toULongLong();
-	const auto name = model->data(idx, ProcessModel::NameRole).toString();
-	const auto cmd = model->data(idx, ProcessModel::CmdRole).toString();
-	const auto user = model->data(idx, ProcessModel::UserRole).toString();
-	return ProcFilterProxyModel::matchesFilterRow(pid, name.toStdString(), cmd.toStdString(),
-		user.toStdString(), m_sectionFilter.toStdString());
+	return matches(source, m_globalFilter) && matches(source, m_sectionFilter);
 }
 
 bool ProcCategoryProxy::lessThan(const QModelIndex& left, const QModelIndex& right) const {
-	const auto model = qobject_cast<const ProcessModel*>(sourceModel());
-	if (not model)
-		return false;
-	const QVariant lv = model->data(left, Qt::DisplayRole);
-	const QVariant rv = model->data(right, Qt::DisplayRole);
-	switch (left.column()) {
-	case ProcessModel::CpuCol:
-	case ProcessModel::MemCol:
-	case ProcessModel::ThreadsCol:
-	case ProcessModel::PpidCol:
-		return lv.toDouble() < rv.toDouble();
-	case ProcessModel::NameCol:
-	case ProcessModel::UserCol:
-		return lv.toString().compare(rv.toString(), Qt::CaseInsensitive) < 0;
-	case ProcessModel::StateCol:
-		return lv.toString() < rv.toString();
-	}
-	return QSortFilterProxyModel::lessThan(left, right);
+	return ProcSort::lessThan(left, right, m_order);
 }
 
-GroupedProcModel::GroupedProcModel(QObject* parent)
-	: QAbstractListModel(parent) {
-	for (int i = 0; i < 3; ++i) {
-		m_proxies[i] = new ProcCategoryProxy(this);
-		m_proxies[i]->setCategory(i);
-		m_proxies[i]->setSourceModel(&ProcessModel::instance());
+GroupedProcModel::GroupedProcModel(QAbstractItemModel* source, const QList<int>& categories, bool headers, QObject* parent)
+	: QAbstractListModel(parent), m_headers(headers) {
+	for (const int category : categories) {
+		auto* section = new ProcCategoryProxy(category, this);
+		section->setSourceModel(source);
+		m_sections.append(section);
+		//? A removed process must be gone at once, the rest can wait for the
+		//? end of the tick that sends one change per process
+		connect(section, &QAbstractItemModel::rowsRemoved, this, &GroupedProcModel::reconcile);
+		connect(section, &QAbstractItemModel::rowsInserted, this, &GroupedProcModel::scheduleReconcile);
+		connect(section, &QAbstractItemModel::layoutChanged, this, &GroupedProcModel::scheduleReconcile);
+		connect(section, &QAbstractItemModel::dataChanged, this,
+			[this, section](const QModelIndex& topLeft, const QModelIndex& bottomRight) {
+				forwardChange(section, topLeft.row(), bottomRight.row());
+			});
 	}
-	//? Structure changes rebuild the mapping; per-tick dataChanged is translated
-	//? (no full reset → no scroll jump)
-	for (int i = 0; i < 3; ++i) {
-		connect(m_proxies[i], &QAbstractItemModel::rowsInserted, this, &GroupedProcModel::rebuild);
-		connect(m_proxies[i], &QAbstractItemModel::rowsRemoved, this, &GroupedProcModel::rebuild);
-		connect(m_proxies[i], &QAbstractItemModel::dataChanged, this, [this, i](const QModelIndex& tl, const QModelIndex& br, const QVector<int>&) {
-			Q_UNUSED(br);
-			if (m_collapsed[i])
-				return;
-			//? tl/br are already proxy indexes (the proxy re-emits dataChanged mapped)
-			const int d = tl.row();
-			if (d < 0)
-				return;
-			int offset = 0;
-			for (int c = 0; c < i; ++c)
-				if (not m_collapsed[c])
-					offset += m_proxies[c]->rowCount();
-			emit dataChanged(index(offset + d), index(offset + d));
-		});
-		connect(m_proxies[i], &QAbstractItemModel::layoutChanged, this, &GroupedProcModel::rebuild);
-		connect(m_proxies[i], &QAbstractItemModel::modelReset, this, &GroupedProcModel::rebuild);
-	}
-	//? Restore collapse persistence (phase 6)
-	m_collapsed[0] = Settings::instance()->groupCollapsedApps();
-	m_collapsed[1] = Settings::instance()->groupCollapsedBackground();
-	m_collapsed[2] = Settings::instance()->groupCollapsedSystem();
-	rebuild();
-}
-
-GroupedProcModel& GroupedProcModel::instance() {
-	static GroupedProcModel inst;
-	return inst;
-}
-
-GroupedProcModel* GroupedProcModel::create(QQmlEngine* engine, QJSEngine* jsEngine) {
-	Q_UNUSED(engine);
-	Q_UNUSED(jsEngine);
-	GroupedProcModel* obj = &instance();
-	QQmlEngine::setObjectOwnership(obj, QQmlEngine::CppOwnership);
-	return obj;
+	//? Connected after the sections, so all of them have let go of the old rows.
+	//? On the reset of one section the next would still map to them
+	connect(source, &QAbstractItemModel::modelReset, this, &GroupedProcModel::reconcile);
+	//? The GPU column of the source is a role here
+	const auto gpuChanged = [this] {
+		if (!m_rows.isEmpty())
+			emit dataChanged(index(0), index(rowCount() - 1), {GpuPctRole});
+	};
+	connect(source, &QAbstractItemModel::columnsInserted, this, gpuChanged);
+	connect(source, &QAbstractItemModel::columnsRemoved, this, gpuChanged);
+	reconcile();
 }
 
 int GroupedProcModel::rowCount(const QModelIndex& parent) const {
-	return parent.isValid() ? 0 : m_rows.size();
+	return parent.isValid() ? 0 : static_cast<int>(m_rows.size());
 }
 
 QVariant GroupedProcModel::data(const QModelIndex& index, int role) const {
-	if (not index.isValid() or index.row() >= m_rows.size())
+	if (!checkIndex(index, CheckIndexOption::IndexIsValid | CheckIndexOption::ParentIsInvalid))
 		return {};
-	if (role == CategoryRole)
-		return m_rows.at(index.row()).category;
-	const auto& e = m_rows.at(index.row());
-	const QModelIndex src = m_proxies[e.category]->index(e.proxyRow, 0);
-	return ProcessModel::instance().data(m_proxies[e.category]->mapToSource(src), role);
+	const Entry& entry = m_rows.at(index.row());
+	const bool isHeader = entry.key.second == 0;
+	if (role == IsHeaderRole)
+		return isHeader;
+	//? Also right for a process that is just going away
+	if (role == CategoryRole && entry.key.first != ProcCategoryProxy::AllCategories)
+		return entry.key.first;
+	if (!entry.source.isValid())
+		return placeholder(role);
+	const QModelIndex source = entry.source;
+	switch (role) {
+	case PidRole: return source.data(ProcessModel::PidRole);
+	case NameRole: return source.data(ProcessModel::NameRole);
+	case CmdRole: return source.data(ProcessModel::CmdRole);
+	case CpuPctRole: return source.data(ProcessModel::CpuPctRole);
+	case MemBytesRole: return source.data(ProcessModel::MemBytesRole);
+	case UserRole: return source.data(ProcessModel::UserRole);
+	case ThreadsRole: return source.data(ProcessModel::ThreadsRole);
+	case ProcessStateRole: return source.data(ProcessModel::StateRole).toString();
+	case PpidRole: return source.data(ProcessModel::PpidRole);
+	case ReadRateRole: return ProcSort::readRate(source);
+	case WriteRateRole: return ProcSort::writeRate(source);
+	case GpuPctRole: return ProcSort::gpuReading(source);
+	case CategoryRole: return source.data(ProcessModel::CategoryRole);
+	}
+	return {};
 }
 
 QHash<int, QByteArray> GroupedProcModel::roleNames() const {
-	auto names = ProcessModel::instance().roleNames();
-	names[CategoryRole] = "category";
-	return names;
+	return {
+		{PidRole, "pid"}, {NameRole, "name"}, {CmdRole, "cmd"}, {CpuPctRole, "cpuPct"},
+		{MemBytesRole, "memBytes"}, {UserRole, "user"}, {ThreadsRole, "threads"},
+		{ProcessStateRole, "processState"}, {PpidRole, "ppid"}, {ReadRateRole, "readRate"},
+		{WriteRateRole, "writeRate"}, {GpuPctRole, "gpuPct"}, {CategoryRole, "category"},
+		{IsHeaderRole, "isHeader"},
+	};
 }
 
-void GroupedProcModel::setCollapsed(int category, bool c) {
-	if (m_collapsed[category] == c)
+ProcCategoryProxy* GroupedProcModel::section(int category) const {
+	const auto found = std::find_if(m_sections.begin(), m_sections.end(),
+		[category](const ProcCategoryProxy* section) { return section->category() == category; });
+	return found != m_sections.end() ? *found : nullptr;
+}
+
+void GroupedProcModel::setCollapsed(int category, bool collapsed) {
+	if (isCollapsed(category) == collapsed)
 		return;
-	m_collapsed[category] = c;
-	auto* settings = Settings::instance();
-	switch (category) {
-	case 0: settings->set_groupCollapsedApps(c); break;
-	case 1: settings->set_groupCollapsedBackground(c); break;
-	case 2: settings->set_groupCollapsedSystem(c); break;
+	m_collapsed.insert(category, collapsed);
+	reconcile();
+	emit collapsedChanged(category);
+}
+
+QModelIndex GroupedProcModel::processAt(int row) const {
+	return row >= 0 && row < m_rows.size() ? QModelIndex(m_rows.at(row).source) : QModelIndex();
+}
+
+int GroupedProcModel::processCount() const {
+	int count = 0;
+	for (const ProcCategoryProxy* section : m_sections)
+		count += section->rowCount();
+	return count;
+}
+
+int GroupedProcModel::rowOfPid(quint64 pid) const {
+	if (pid == 0)
+		return -1;
+	for (const ProcCategoryProxy* section : m_sections) {
+		const int row = m_rowOf.value(Key{section->category(), pid}, -1);
+		if (row >= 0)
+			return row;
 	}
-	emit collapsedChanged();
-	rebuild();
+	return -1;
 }
 
-ProcCategoryProxy* GroupedProcModel::proxy(int category) const {
-	return (category >= 0 and category < 3) ? m_proxies[category] : nullptr;
+quint64 GroupedProcModel::neighbor(quint64 pid, int steps) const {
+	QList<quint64> shown;
+	for (const Entry& entry : m_rows) {
+		if (entry.key.second != 0)
+			shown.append(entry.key.second);
+	}
+	if (shown.isEmpty())
+		return 0;
+	const qsizetype at = pid != 0 ? shown.indexOf(pid) : -1;
+	if (at < 0)
+		return steps < 0 ? shown.last() : shown.first();
+	return shown.at(std::clamp<qsizetype>(at + steps, 0, shown.size() - 1));
 }
 
-void GroupedProcModel::rebuild() {
-	//? Full remap: only on structure changes (insert/remove/sort/filter/collapse),
-	//? never on per-tick dataChanged → per-tick scrolling stays put.
-	beginResetModel();
-	m_rows.clear();
-	for (int cat = 0; cat < 3; ++cat) {
-		if (m_collapsed[cat])
+QList<GroupedProcModel::Entry> GroupedProcModel::wantedEntries() const {
+	QList<Entry> wanted;
+	for (const ProcCategoryProxy* section : m_sections) {
+		const int category = section->category();
+		if (m_headers)
+			wanted.append(Entry{Key{category, 0}, QPersistentModelIndex()});
+		if (isCollapsed(category))
 			continue;
-		const int n = m_proxies[cat]->rowCount();
-		for (int r = 0; r < n; ++r)
-			m_rows.append({cat, r});
+		for (int row = 0; row < section->rowCount(); ++row) {
+			const QModelIndex source = section->mapToSource(section->index(row, 0));
+			wanted.append(Entry{Key{category, source.data(ProcessModel::PidRole).toULongLong()}, QPersistentModelIndex(source)});
+		}
 	}
-	endResetModel();
+	return wanted;
+}
+
+void GroupedProcModel::scheduleReconcile() {
+	if (m_scheduled)
+		return;
+	m_scheduled = true;
+	QMetaObject::invokeMethod(this, [this] {
+		if (m_scheduled)
+			reconcile();
+	}, Qt::QueuedConnection);
+}
+
+//? A view reads a row again when it is told of a change. While the rows still
+//? have the old order that would show new readings in it, and a frame can be
+//? drawn before the queued reconcile. A section announces its new order before
+//? the reading that caused it, so that reading is already held
+void GroupedProcModel::forwardChange(const ProcCategoryProxy* section, int firstRow, int lastRow) {
+	for (int row = firstRow; row <= lastRow; ++row) {
+		const Key key{section->category(), section->index(row, 0).data(ProcessModel::PidRole).toULongLong()};
+		if (m_scheduled)
+			m_held.insert(key);
+		else
+			announceChange(key);
+	}
+}
+
+void GroupedProcModel::announceChange(const Key& key) {
+	//? Not there while its section is collapsed or when it is gone
+	const int shown = m_rowOf.value(key, -1);
+	if (shown >= 0)
+		emit dataChanged(index(shown), index(shown));
+}
+
+void GroupedProcModel::announceHeld() {
+	const QSet<Key> held = std::exchange(m_held, {});
+	for (const Key& key : held)
+		announceChange(key);
+}
+
+void GroupedProcModel::reconcile() {
+	m_scheduled = false;
+	const QList<Entry> wanted = wantedEntries();
+	QHash<Key, int> wantedRows;
+	wantedRows.reserve(wanted.size());
+	for (int row = 0; row < wanted.size(); ++row)
+		wantedRows.insert(wanted.at(row).key, row);
+
+	removeGone(wantedRows);
+	insertNew(wanted);
+	applyOrder(wantedRows);
+	m_rowOf = wantedRows;
+	announceHeld();
+	emit reconciled();
+}
+
+//? A process id can return for another process, so an entry whose own process
+//? is gone goes too
+void GroupedProcModel::removeGone(const QHash<Key, int>& wantedRows) {
+	const auto stays = [&wantedRows](const Entry& entry) {
+		return wantedRows.contains(entry.key) && (entry.key.second == 0 || entry.source.isValid());
+	};
+	for (int last = rowCount() - 1; last >= 0; --last) {
+		if (stays(m_rows.at(last)))
+			continue;
+		int first = last;
+		while (first > 0 && !stays(m_rows.at(first - 1)))
+			--first;
+		beginRemoveRows({}, first, last);
+		m_rows.remove(first, last - first + 1);
+		endRemoveRows();
+		last = first;
+	}
+}
+
+//? Everything before a new entry is already there when its turn comes, so its
+//? wanted row is always inside its own section
+void GroupedProcModel::insertNew(const QList<Entry>& wanted) {
+	QSet<Key> present;
+	for (const Entry& entry : std::as_const(m_rows))
+		present.insert(entry.key);
+	for (int first = 0; first < wanted.size(); ++first) {
+		if (present.contains(wanted.at(first).key))
+			continue;
+		int last = first;
+		while (last + 1 < wanted.size() && !present.contains(wanted.at(last + 1).key))
+			++last;
+		beginInsertRows({}, first, last);
+		for (int row = first; row <= last; ++row)
+			m_rows.insert(row, wanted.at(row));
+		endInsertRows();
+		first = last;
+	}
+}
+
+//? Rows and wanted rows are the same set by now. Sections keep their size, so
+//? headers never move here
+void GroupedProcModel::applyOrder(const QHash<Key, int>& wantedRows) {
+	bool sorted = true;
+	for (int row = 0; sorted && row < m_rows.size(); ++row)
+		sorted = wantedRows.value(m_rows.at(row).key) == row;
+	if (sorted)
+		return;
+
+	emit layoutAboutToBeChanged({}, QAbstractItemModel::VerticalSortHint);
+	const QModelIndexList before = persistentIndexList();
+	QModelIndexList after;
+	for (const QModelIndex& old : before)
+		after.append(index(wantedRows.value(m_rows.at(old.row()).key)));
+	QList<Entry> ordered(m_rows.size());
+	for (const Entry& entry : std::as_const(m_rows))
+		ordered[wantedRows.value(entry.key)] = entry;
+	m_rows = ordered;
+	changePersistentIndexList(before, after);
+	emit layoutChanged({}, QAbstractItemModel::VerticalSortHint);
+}
+
+LegacyProcSection::LegacyProcSection(ProcView& view, ProcCategoryProxy* section, QObject* parent)
+	: QIdentityProxyModel(parent), m_view(view), m_section(section) {
+	setSourceModel(section);
+	connect(section, &ProcCategoryProxy::sectionFilterChanged, this, &LegacyProcSection::sectionFilterChanged);
+}
+
+void LegacyProcSection::setSectionFilter(const QString& filter) {
+	m_view.setSectionFilter(category(), filter);
+}
+
+void LegacyProcSection::sortBy(int column, bool descending) {
+	m_view.sortSection(category(), columnSortKey(column), descending);
+}
+
+LegacyGroupedProcModel::LegacyGroupedProcModel(ProcView& view, QObject* parent)
+	: QSortFilterProxyModel(parent), m_view(view), m_grouped(view.list(QStringLiteral("grouped"))) {
+	for (ProcCategoryProxy* section : m_grouped->sections())
+		m_sections.append(new LegacyProcSection(view, section, this));
+	connect(m_grouped, &GroupedProcModel::collapsedChanged, this, &LegacyGroupedProcModel::collapsedChanged);
+	setSourceModel(m_grouped);
+}
+
+LegacyGroupedProcModel* LegacyGroupedProcModel::create(QQmlEngine* engine, QJSEngine* jsEngine) {
+	Q_UNUSED(engine);
+	Q_UNUSED(jsEngine);
+	static LegacyGroupedProcModel inst(ProcView::instance());
+	QQmlEngine::setObjectOwnership(&inst, QQmlEngine::CppOwnership);
+	return &inst;
+}
+
+bool LegacyGroupedProcModel::filterAcceptsRow(int sourceRow, const QModelIndex& sourceParent) const {
+	return !m_grouped->index(sourceRow, 0, sourceParent).data(GroupedProcModel::IsHeaderRole).toBool();
+}
+
+//? Straight from Top's row, so values and types are those of ProcessModel. The
+//? grouped list has other types for some roles, so it only tells the section
+QVariant LegacyGroupedProcModel::data(const QModelIndex& index, int role) const {
+	const QModelIndex row = mapToSource(index);
+	if (!row.isValid())
+		return {};
+	const QModelIndex process = m_grouped->processAt(row.row());
+	if (process.isValid())
+		return process.data(role);
+	return role == ProcessModel::CategoryRole ? row.data(GroupedProcModel::CategoryRole) : topPlaceholder(role);
+}
+
+QHash<int, QByteArray> LegacyGroupedProcModel::roleNames() const {
+	return m_sections.first()->roleNames();
+}
+
+void LegacyGroupedProcModel::setCollapsed(int category, bool collapsed) {
+	m_view.setSectionCollapsed(category, collapsed);
+}
+
+LegacyProcSection* LegacyGroupedProcModel::proxy(int category) const {
+	const auto found = std::find_if(m_sections.begin(), m_sections.end(),
+		[category](const LegacyProcSection* section) { return section->category() == category; });
+	return found != m_sections.end() ? *found : nullptr;
+}
+
+void LegacyGroupedProcModel::rebuild() {
+	m_grouped->reconcile();
 }

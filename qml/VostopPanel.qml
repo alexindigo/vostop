@@ -1,82 +1,61 @@
-pragma ComponentBehavior: Bound
-
 import QtQuick
-import QtQuick.Controls
-import QtQuick.Layouts
 import Vostop
+import "logic/PanelProps.js" as PanelProps
 
-//? Panel wrapper: file-Loader for one panel + error tile on load/creation
-//? failure (spec §3 — tiles cover load/creation failure; post-load exceptions
-//? surface via the engine log). panelTitle passthrough is unused
-//? visually in v1 view mode (edit-mode chrome later).
+//? Panel wrapper: one catalogue panel plus the gap around it. The user's
+//? panels shadow the built-in ones; a panel that cannot be loaded becomes an
+//? error tile (post-load exceptions surface via the engine log).
+//?
+//? A panel may declare these, all optional:
+//?   panelTitle    string, unused visually in v1 view mode
+//?   minimumWidth  least usable width; nothing is assumed without it
+//?   takesSpace    false hides the panel and gives its place to the others
+//?   any property  set from the layout's `props`
 Item {
     id: root
     required property string sourceName
     property int panelGap: 0
+    property var props: ({})
 
-    //? Content size propagates up to the layout engine (window minimum)
-    implicitWidth: panelLoader.implicitWidth + root.panelGap * 2
-    implicitHeight: panelLoader.implicitHeight + root.panelGap * 2
+    //? Content size propagates up to the layout engine
+    implicitWidth: content.implicitWidth + root.panelGap * 2
+    implicitHeight: content.implicitHeight + root.panelGap * 2
 
-    //? Loaded panel item (var so qmllint stays quiet about optional
-    //? panelTitle on user panels — the contract makes it optional)
-    readonly property var panelItem: panelLoader.status === Loader.Ready ? panelLoader.item : null
-    readonly property string panelTitle: root.panelItem && root.panelItem.panelTitle !== undefined
-        ? String(root.panelItem.panelTitle) : ""
-
-    //? One Loader path for user panels and built-ins: PanelLayoutBackend
-    //? resolves user dir first (shadows built-ins), then the CMake-baked dir
-    readonly property string resolvedPath: root.sourceName === ""
+    //? File of the panel, empty without one. The loader's URL is new whenever
+    //? the catalogue has another file or content for this name
+    readonly property string resolvedPath: String(content.source) === ""
         ? "" : PanelLayoutBackend.resolveSource(root.sourceName)
 
-    Loader {
-        id: panelLoader
-        anchors.fill: parent
-        anchors.margins: root.panelGap
-        asynchronous: true
-        source: root.resolvedPath === "" ? "" : "file://" + root.resolvedPath
+    //? Loaded panel item (var so qmllint stays quiet about the optional
+    //? properties of user panels)
+    readonly property var panelItem: content.item
+    readonly property string panelTitle: root.panelItem && root.panelItem.panelTitle !== undefined
+        ? String(root.panelItem.panelTitle) : ""
+    readonly property real minimumWidth: (root.panelItem ? Number(root.panelItem.minimumWidth ?? 0) : 0) + root.panelGap * 2
+    readonly property bool takesSpace: !root.panelItem || root.panelItem.takesSpace !== false
+
+    function applyProps(panel) {
+        const result = PanelProps.applyPanelProps(panel, root.props, plainItem)
+        for (const entry of result.ignored)
+            console.warn("layout props of " + root.sourceName + ": ignored " + entry.name + ", " + entry.reason)
     }
 
-    //? Error tile: covers resolution failure + load/creation failure
-    Rectangle {
+    //? Created anew, so a prop that is gone returns to the panel's default
+    onPropsChanged: content.load()
+
+    //? What any item has, to tell a panel's own properties apart
+    Item { id: plainItem }
+
+    CatalogueLoader {
+        id: content
         anchors.fill: parent
         anchors.margins: root.panelGap
-        visible: root.resolvedPath === "" || panelLoader.status === Loader.Error
-        color: Theme.cardBg
-        border.color: Theme.cardBorder
-        radius: 8
-
-        ColumnLayout {
-            anchors.fill: parent
-            anchors.margins: 10
-            spacing: 4
-
-            Label {
-                text: qsTr("panel failed: %1").arg(root.sourceName)
-                color: Theme.accentDanger
-                font.bold: true
-                font.pixelSize: 11
-                wrapMode: Text.WordWrap
-                Layout.fillWidth: true
-            }
-            Label {
-                visible: root.resolvedPath === ""
-                text: qsTr("not found in user or built-in panels")
-                color: Theme.textFaint
-                font.pixelSize: 9
-                wrapMode: Text.WordWrap
-                Layout.fillWidth: true
-            }
-            Label {
-                visible: root.resolvedPath !== ""
-                text: root.resolvedPath
-                color: Theme.textFaint
-                font.pixelSize: 9
-                wrapMode: Text.WordWrap
-                elide: Text.ElideRight
-                Layout.fillWidth: true
-            }
-            Item { Layout.fillHeight: true }
-        }
+        //? An asynchronous panel is in the scene while it is still being built,
+        //? without the layout's props. Shown only once it has them, or failed
+        visible: root.sourceName !== "" && (root.panelItem !== null || content.failed)
+        kind: "panels"
+        name: root.sourceName
+        asynchronous: true
+        onLoaded: loadedItem => root.applyProps(loadedItem)
     }
 }

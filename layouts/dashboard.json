@@ -1,0 +1,21 @@
+{
+  "direction": "cols",
+  "gap": 8,
+  "children": [
+    {
+      "direction": "grid",
+      "maxColumns": 3,
+      "gap": 8,
+      "grow": 0,
+      "children": [
+        { "source": "CpuCard", "minWidth": 320 },
+        { "source": "MemCard", "minWidth": 320 },
+        { "source": "DiskCard", "minWidth": 320 },
+        { "source": "NetCard", "minWidth": 320 },
+        { "source": "GpuCard", "minWidth": 320 },
+        { "source": "TempCard", "minWidth": 320 }
+      ]
+    },
+    { "source": "ProcessList", "grow": 2, "minHeight": 320 }
+  ]
+}

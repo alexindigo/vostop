@@ -1,0 +1,56 @@
+{
+  "schemaVersion": 1,
+  "id": "classic",
+  "title": "Classic 3D",
+  "systemScheme": "light",
+  "fonts": {
+    "body": ["Tahoma", "Microsoft Sans Serif", "Arial", "Liberation Sans", "Noto Sans", "DejaVu Sans"],
+    "mono": ["Liberation Mono", "DejaVu Sans Mono"],
+    "value": ["Tahoma", "Microsoft Sans Serif", "Arial", "Liberation Sans", "Noto Sans", "DejaVu Sans"]
+  },
+  "metrics": {
+    "fontBody": 11, "fontSmall": 11, "fontTitle": 11, "fontValue": 11,
+    "pad": 8, "gap": 8, "controlHeight": 23, "controlPadding": 10,
+    "rowHeight": 17, "headerHeight": 19, "titleHeight": 16, "iconSize": 12,
+    "radiusControl": 0, "radiusCard": 0, "borderWidth": 1,
+    "focusWidth": 1, "focusOffset": 1, "chartStroke": 1.5, "historyMinHeight": 44
+  },
+  "chrome": {
+    "frame": "groupbox", "bevel": "classic", "choiceInline": "radio", "toggle": "checkbox",
+    "tabs": "raised", "statIndicator": "none", "chartGrid": "cells", "hover": false
+  },
+  "colors": {
+    "light": {
+      "bg": "#c0c0c0", "chrome": "#c0c0c0", "surface": "#c0c0c0", "stroke": "#808080", "strokeStrong": "#000000",
+      "text": "#000000", "text2": "#3a3a3a", "text3": "#3a3a3a", "textDisabled": "#808080",
+      "accent": "#000080", "onAccent": "#ffffff",
+      "controlBg": "#c0c0c0", "controlBorder": "#808080", "controlBorderStrong": "#000000", "controlHover": "#c0c0c0",
+      "fieldBg": "#ffffff", "segmentBg": "#c0c0c0", "segmentOn": "#dfdfdf",
+      "hoverBg": "#00000000", "rowAlt": "#ffffff", "headerBg": "#c0c0c0", "sel": "#000080", "selText": "#ffffff",
+      "focus": "#000000", "detailBg": "#c0c0c0",
+      "screen": "#000000", "screenText": "#00ff00", "chartBorder": "#808080", "grid": "#008040", "track": "#dfdfdf",
+      "heat1": "#00000000", "heat2": "#00000000", "heat3": "#00000000",
+      "dangerText": "#a00000", "dangerBg": "#800000", "onDanger": "#ffffff", "warn": "#805000", "hot": "#a04000",
+      "seriesCpu": "#00ff00", "seriesMem": "#ffff00", "seriesSwap": "#00ffff", "seriesNetDown": "#00ff00",
+      "seriesNetUp": "#ffff00", "seriesGpu": "#00ff00", "seriesDisk": "#000080",
+      "meterOn": "#00ff00", "meterOff": "#005a00",
+      "bevelHighlight": "#ffffff", "bevelLight": "#dfdfdf", "bevelShadow": "#808080", "bevelDark": "#000000"
+    },
+    "dark": {
+      "bg": "#3a3a3a", "chrome": "#3a3a3a", "surface": "#3a3a3a", "stroke": "#1e1e1e", "strokeStrong": "#000000",
+      "text": "#e6e6e6", "text2": "#bdbdbd", "text3": "#bdbdbd", "textDisabled": "#808080",
+      "accent": "#6f8fe0", "onAccent": "#000000",
+      "controlBg": "#3a3a3a", "controlBorder": "#1e1e1e", "controlBorderStrong": "#000000", "controlHover": "#3a3a3a",
+      "fieldBg": "#1c1c1c", "segmentBg": "#3a3a3a", "segmentOn": "#4c4c4c",
+      "hoverBg": "#00000000", "rowAlt": "#1c1c1c", "headerBg": "#3a3a3a", "sel": "#2b4f9e", "selText": "#ffffff",
+      "focus": "#e6e6e6", "detailBg": "#3a3a3a",
+      "screen": "#000000", "screenText": "#00e000", "chartBorder": "#1e1e1e", "grid": "#006030", "track": "#1c1c1c",
+      "heat1": "#00000000", "heat2": "#00000000", "heat3": "#00000000",
+      "dangerText": "#ff8080", "dangerBg": "#800000", "onDanger": "#ffffff", "warn": "#e6c000", "hot": "#ff9040",
+      "seriesCpu": "#00e000", "seriesMem": "#e6e600", "seriesSwap": "#00d0d0", "seriesNetDown": "#00e000",
+      "seriesNetUp": "#e6e600", "seriesGpu": "#00e000", "seriesDisk": "#6f8fe0",
+      "meterOn": "#00e000", "meterOff": "#004800",
+      "bevelHighlight": "#707070", "bevelLight": "#4c4c4c", "bevelShadow": "#1e1e1e", "bevelDark": "#000000"
+    }
+  }
+}

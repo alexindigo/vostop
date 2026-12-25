@@ -38,10 +38,8 @@ void Settings::loadCache() {
 #define X(type, Name, key, def) \
 	if (not m_cache.contains(QStringLiteral(key))) m_cache.insert(QStringLiteral(key), QVariant::fromValue<type>(def));
 	SETTINGS_DSL
+	UI_SETTINGS_DSL
 #undef X
-	//? vostop-only defaults (no TopConfig counterpart — see Settings.h)
-	if (not m_cache.contains(QStringLiteral("net_hide_docker")))
-		m_cache.insert(QStringLiteral("net_hide_docker"), QVariant::fromValue<bool>(true));
 	m_lock.unlock();
 	//? Mirror every key into TopConfig (the library persists nothing — vostop
 	//? owns persistence and forwards values collector-side; identical DSL
@@ -56,6 +54,16 @@ void Settings::loadCache() {
 void Settings::persist(const char* key, const QVariant& v) {
 	QSettings store;
 	store.setValue(QString::fromLatin1(key), v);
+	store.sync();
+	QString error;
+	if (store.status() != QSettings::NoError) {
+		error = QStringLiteral("cannot save settings to %1").arg(store.fileName());
+		qCWarning(vostopSettings) << error;
+	}
+	if (m_storageError != error) {
+		m_storageError = error;
+		emit storageErrorChanged();
+	}
 }
 
 bool Settings::getB(const QString& key) {
@@ -84,14 +92,16 @@ QString Settings::getS(const QString& key) {
 	SETTINGS_DSL
 #undef X
 
-//? Standalone setter — same cache/persist/emit shape as the DSL setters,
-//? but NO TopConfig forwarding (display-only pref, unknown to the library)
-void Settings::set_netHideDocker(const bool& v) {
-	{
-		QWriteLocker lock(&m_lock);
-		if (m_cache.value(QStringLiteral("net_hide_docker")).value<bool>() == v) return;
-		m_cache.insert(QStringLiteral("net_hide_docker"), QVariant::fromValue<bool>(v));
+//? Same cache/persist/emit shape, NO TopConfig forwarding (see UI_SETTINGS_DSL)
+#define X(type, Name, key, def) \
+	void Settings::set_##Name(const type& v) { \
+		{ \
+			QWriteLocker lock(&m_lock); \
+			if (m_cache.value(QStringLiteral(key)).value<type>() == v) return; \
+			m_cache.insert(QStringLiteral(key), QVariant::fromValue<type>(v)); \
+		} \
+		persist(key, QVariant::fromValue<type>(v)); \
+		emit Name##Changed(); \
 	}
-	persist("net_hide_docker", QVariant::fromValue<bool>(v));
-	emit netHideDockerChanged();
-}
+	UI_SETTINGS_DSL
+#undef X
