@@ -13,6 +13,7 @@ int main(int argc, char *argv[])
     //? Org/app names: vostop's Settings persistence (QSettings) keys off these
     QGuiApplication::setOrganizationName(QStringLiteral("vostop"));
     QGuiApplication::setApplicationName(QStringLiteral("vostop"));
+    QGuiApplication::setApplicationVersion(QStringLiteral(VOSTOP_VERSION));
 
     //? Stored choices must reach the collectors before any QML can start them,
     //? also with a layout that never uses Settings itself
