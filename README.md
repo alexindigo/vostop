@@ -10,10 +10,9 @@ How it looks (theme), what is on screen (layout) and how each part is drawn
 ## Build and install
 
 Needs CMake 3.21, a C++20 compiler, Qt 6.10 or newer with Qt Quick and
-Quick Controls, and [topqml](https://github.com/alexindigo/topqml) with
-process identity support. The topqml 0.2.0 release lacks this API. Build
-and install topqml from its current sources first. Tests also need Qt Test
-and Quick Test.
+Quick Controls, and [topqml 0.3.0](https://github.com/alexindigo/topqml/releases/tag/v0.3.0)
+or a compatible 0.3.x release. Install topqml first. Tests also need
+Qt Test and Quick Test.
 
 ```sh
 cmake -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr/local

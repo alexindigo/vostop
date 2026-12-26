@@ -1,5 +1,4 @@
-// The v0.2.0 topqml release lacks these APIs but newer sources still report 0.2.0,
-// so find_package cannot tell them apart. Check the APIs themselves.
+// A stale header can shadow the one from the selected CMake package.
 #include <topqml/ProcessModel.h>
 
 #include <concepts>
@@ -25,6 +24,6 @@ concept IdentityProcessApi = requires(Model& model, const Model& readOnly,
 };
 
 static_assert(IdentityProcessApi<ProcessModel>,
-    "vostop needs a topqml newer than the v0.2.0 release (ProcessModel identity "
-    "and action APIs). Install it and point CMAKE_PREFIX_PATH at its prefix.");
+    "Vostop needs the ProcessModel identity and action APIs from topqml 0.3.0. "
+    "Check the installed headers and CMAKE_PREFIX_PATH.");
 }
