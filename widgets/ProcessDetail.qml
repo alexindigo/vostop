@@ -31,7 +31,7 @@ Item {
     function previewData() {
         return {
             title: "cc1plus, PID 7802", facts: "Running, threads: 1, PPID 7740 (make), elapsed 00:03:41, 640 MiB",
-            files: "Open files (2): /tmp/a.s, /home/user/src/main.cpp", notice: "", message: "Changed the priority of cc1plus (PID 7802).",
+            files: "Open files (2): /tmp/a.s, /home/user/src/main.cpp", notice: "", message: "cc1plus: Priority changed to 5 (PID 7802)",
             failed: false
         }
     }
@@ -40,6 +40,9 @@ Item {
         id: line
         required property var tokens
         visible: text !== ""
+        Accessible.role: Accessible.StaticText
+        Accessible.name: line.text
+        Accessible.ignored: !line.visible
         textFormat: Text.PlainText
         wrapMode: Text.Wrap
         color: line.tokens.text2

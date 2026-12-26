@@ -1,30 +1,27 @@
 .pragma library
 
-//? Steps of the process actions. What really happens is passed in:
-//?   send(pid, signal) and apply(pid, nice) return whether it worked
-//?   schedule(action, milliseconds) runs the action later
+//? Checks and texts of the process actions. Top sends the signals, follows the
+//? process until it exits and reports every step.
 
-const terminateSignal = 15
-const killSignal = 9
-const graceMs = 3000
 const lowestNice = -20
 const highestNice = 19
 
-function isProcess(pid) {
-    return Number.isInteger(pid) && pid > 0
+//? {pid, name, identity}. The identity tells apart processes that had the same
+//? id one after the other
+function isTarget(target) {
+    return Number.isInteger(target?.pid) && target.pid > 0
+        && typeof target.identity === "string" && target.identity !== ""
 }
 
-//? Asks the process to end, and ends it by force after the grace period.
-//? False when the first signal could not be sent
-function endTask(pid, send, schedule) {
-    if (!isProcess(pid) || !send(pid, terminateSignal))
-        return false
-    schedule(() => send(pid, killSignal), graceMs)
-    return true
+function isNice(value) {
+    return Number.isInteger(value) && value >= lowestNice && value <= highestNice
 }
 
-function renice(pid, value, apply) {
-    if (!isProcess(pid) || !Number.isInteger(value) || value < lowestNice || value > highestNice)
-        return false
-    return apply(pid, value)
+//? {text, failed} of ProcessModel.lastActionResult, which is empty before the
+//? first action. The message begins with the name and goes in last, because
+//? a name can contain anything
+function resultOf(outcome) {
+    if (!outcome?.message)
+        return { text: "", failed: false }
+    return { text: qsTr("%2 (PID %1)").arg(outcome.pid).arg(outcome.message), failed: outcome.ok === false }
 }

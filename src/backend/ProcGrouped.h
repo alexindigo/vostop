@@ -32,6 +32,10 @@ QT_END_NAMESPACE
 
 class ProcView;
 
+//* False for a process that has exited: paused lists keep it, and one its
+//* parent has not collected yet is listed too. Top lets neither be selected
+bool isLiveProcess(const QModelIndex& source);
+
 //* The processes of one category that match both filters, in one order
 class ProcCategoryProxy : public QSortFilterProxyModel {
 	Q_OBJECT
@@ -91,6 +95,8 @@ public:
 		WriteRateRole = ProcessModel::IoWriteRateRole,
 		GpuPctRole = ProcessModel::GpuPctRole,         //? -1 when unknown
 		CategoryRole = ProcessModel::CategoryRole,
+		//? Tells a process from a later one with the same id; empty for a header
+		IdentityRole = ProcessModel::IdentityRole,
 		IsHeaderRole = Qt::UserRole + 100,             //? ours, clear of Top's
 	};
 
@@ -110,14 +116,16 @@ public:
 	//* The process of a row in the source model. Invalid for a header and for
 	//* a process that is just going away
 	QModelIndex processAt(int row) const;
-	int headerRow(int category) const { return m_rowOf.value(Key{category, 0}, -1); }
+	int headerRow(int category) const { return m_rowOf.value(Key{category, QString()}, -1); }
 
 	//* Row of a process, -1 when it is not listed
+	Q_INVOKABLE int rowOfIdentity(const QString& identity) const;
+	//* Row of whichever process has this id now
 	Q_INVOKABLE int rowOfPid(quint64 pid) const;
-	//* The process `steps` rows further, counted from where `pid` is now and
-	//* not leaving the list. Without `pid` in it, the first or the last one; 0
-	//* when no process is shown
-	quint64 neighbor(quint64 pid, int steps) const;
+	//* The process `steps` rows further, counted from where `identity` is now
+	//* and not leaving the list. Without `identity` in it, the first or the last
+	//* one; empty when no process is shown. Passes over exited ones
+	QString neighbor(const QString& identity, int steps) const;
 
 public slots:
 	//* Brings the rows in line with the sections, telling views only what
@@ -130,8 +138,8 @@ signals:
 	void collapsedChanged(int category);
 
 private:
-	//? Section and process; process 0 is the section's header
-	using Key = std::pair<int, quint64>;
+	//? Section and identity of the process, empty for the section's header
+	using Key = std::pair<int, QString>;
 
 	struct Entry {
 		Key key;

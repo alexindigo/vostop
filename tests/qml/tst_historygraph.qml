@@ -32,6 +32,16 @@ TestCase {
         }
     }
 
+    SignalSpy {
+        id: paints
+        signalName: "paint"
+    }
+
+    function cleanup() {
+        paints.target = null
+        Settings.uiThemeId = "instrumental"
+    }
+
     function widget() {
         const host = createTemporaryObject(hostComponent, testCase)
         verify(host.item, "widget loaded")
@@ -58,6 +68,12 @@ TestCase {
         const points = widget().historyPoints([-5, 500], 100, 10, 80)
         compare(points[0].y, 80)
         compare(points[1].y, 0)
+    }
+
+    function test_pointsWithoutANumberStayAtTheBottom() {
+        const points = widget().historyPoints([NaN, 50, Infinity, undefined], 100, 30, 80)
+        compare(points.map(point => point.x), [0, 10, 20, 30])
+        compare(points.map(point => point.y), [80, 40, 80, 80])
     }
 
     function test_noPointsWithoutALine_data() {
@@ -105,5 +121,33 @@ TestCase {
         compare(host.item, item)
         compare(item.modelData.samples.length, 4)
         compare(facade.implicitWidth, 0)
+    }
+
+    function test_looksRepaintWithoutNewSamples_data() {
+        return [
+            { tag: "line color", set: graph => graph.lineColor = "red" },
+            { tag: "grid color", set: graph => graph.gridColor = "red" },
+            { tag: "rows", set: graph => graph.gridDivisions = 7 },
+            { tag: "columns", set: graph => graph.verticalDivisions = 5 },
+            { tag: "scale", set: graph => graph.maxValue = 50 },
+            { tag: "series colors", set: graph => graph.seriesColors = ["red", "blue"] },
+            { tag: "theme", set: () => Settings.uiThemeId = "classic" }
+        ]
+    }
+
+    //? A chart whose samples stand still must still follow its look
+    function test_looksRepaintWithoutNewSamples(data) {
+        const facade = createTemporaryObject(facadeComponent, testCase, { series: [[1, 2, 3], [3, 1, 2]] })
+        const canvas = findChild(facade, "chart")
+        verify(canvas)
+        tryCompare(canvas, "available", true)
+        paints.target = canvas
+        verify(paints.valid)
+        canvas.requestPaint()
+        tryVerify(() => paints.count > 0 && !isPolishScheduled(canvas))
+        paints.clear()
+        data.set(facade)
+        tryVerify(() => paints.count > 0)
+        compare(Array.from(facade.samples), [1, 2, 3])
     }
 }

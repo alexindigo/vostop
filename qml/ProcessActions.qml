@@ -7,50 +7,33 @@ import "logic/ProcActions.js" as ProcActions
 
 //? Ends processes and changes their priority. The process always comes from
 //? the selection, never from the caller, and once a question is open it stays
-//? about that process. The shell shows `pending` as a dialog.
+//? about that very process. The shell shows `pending` as a dialog.
 QtObject {
     id: root
 
-    //? {pid, name} the open question is about, else null
+    //? {pid, name, identity} the open question is about, else null
     property var pending: null
-    //? Outcome of the last action, naming its process
-    property var result: ({ text: "", failed: false })
 
-    //? What really happens; tests put their own here
-    property var send: (pid, signal) => ProcessModel.killProcess(pid, signal)
-    property var apply: (pid, nice) => ProcessModel.renice(pid, nice)
-    property var schedule: (action, delay) => laterComponent.createObject(root, { action: action, interval: delay })
+    //? What really happens and what came of it; tests put their own here
+    property var send: (identity, name) => ProcessModel.endProcess(identity, name)
+    property var apply: (identity, nice) => ProcessModel.reniceIdentity(identity, nice)
+    property var outcome: ProcessModel.lastActionResult
 
-    //? One timer per ended process, so ending another one changes nothing
-    readonly property Component laterComponent: Component {
-        Timer {
-            id: later
-            required property var action
-            running: true
-            onTriggered: {
-                later.action()
-                later.destroy()
-            }
-        }
-    }
+    //? What was turned down here, until Top reports something newer
+    property var refusal: null
+    //? {text, failed} of the last action, naming its process
+    readonly property var result: root.refusal ?? ProcActions.resultOf(root.outcome)
 
-    //? `text` has the process id as %1 and the name as %2. The name goes in
-    //? last, because it can contain anything
-    function report(text, target, failed) {
-        root.result = { text: text.arg(target.pid).arg(target.name), failed: failed }
-    }
+    onOutcomeChanged: root.refusal = null
 
     function selectedTarget() {
         const target = ProcView.selectedTarget()
-        return target.pid > 0 ? target : null
+        return ProcActions.isTarget(target) ? target : null
     }
 
     function requestEnd() {
-        const target = root.pending === null ? root.selectedTarget() : null
-        if (target === null)
-            return
-        ProcView.watchTarget(target.pid)
-        root.pending = target
+        if (root.pending === null)
+            root.pending = root.selectedTarget()
     }
 
     function cancelEnd() {
@@ -62,21 +45,20 @@ QtObject {
         if (target === null)
             return
         root.pending = null
-        if (!ProcView.isTargetRunning())
-            root.report(qsTr("%2 (PID %1) had already exited."), target, false)
-        else if (ProcActions.endTask(target.pid, root.send, root.schedule))
-            root.report(qsTr("Asked %2 (PID %1) to end."), target, false)
-        else
-            root.report(qsTr("Could not end %2 (PID %1). It may have exited or belong to another user."), target, true)
+        root.send(target.identity, target.name)
     }
 
     function renice(value) {
         const target = root.selectedTarget()
         if (target === null)
             return
-        if (ProcActions.renice(target.pid, value, root.apply))
-            root.report(qsTr("Changed the priority of %2 (PID %1)."), target, false)
+        if (ProcActions.isNice(value))
+            root.apply(target.identity, value)
         else
-            root.report(qsTr("Could not change the priority of %2 (PID %1). Raising it needs more rights."), target, true)
+            root.refusal = {
+                text: qsTr("Could not change the priority of %4 (PID %1). It goes from %2 to %3.").arg(target.pid)
+                    .arg(ProcActions.lowestNice).arg(ProcActions.highestNice).arg(target.name),
+                failed: true
+            }
     }
 }

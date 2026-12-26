@@ -13,6 +13,7 @@ Rectangle {
 
     implicitWidth: 240
     implicitHeight: 80
+    readonly property real minimumWidth: root.implicitWidth
     clip: true
     color: Theme.surface
     border.color: Theme.stroke

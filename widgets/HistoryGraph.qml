@@ -52,7 +52,8 @@ Item {
         return result
     }
 
-    //? Samples spread over the width, values clamped to 0..maxValue
+    //? Samples spread over the width, values clamped to 0..maxValue. One that
+    //? is no number is drawn as 0, so it cannot break the line
     function historyPoints(samples, maxValue, width, height, stroke = 0) {
         const count = samples ? samples.length : 0
         if (count < 2 || !(maxValue > 0))
@@ -60,7 +61,7 @@ Item {
         const points = []
         const inset = Math.min(stroke, height) / 2
         for (let i = 0; i < count; ++i) {
-            const value = Math.min(Math.max(samples[i], 0), maxValue)
+            const value = Number.isFinite(samples[i]) ? Math.min(Math.max(samples[i], 0), maxValue) : 0
             points.push({ x: i * width / (count - 1), y: height - inset - value / maxValue * (height - 2 * inset) })
         }
         return points
@@ -92,6 +93,7 @@ Item {
 
     Canvas {
         id: canvas
+        objectName: "chart"
         anchors.fill: parent
         anchors.margins: root.modelData.showScreen !== false ? root.style.borderWidth : 0
         antialiasing: true

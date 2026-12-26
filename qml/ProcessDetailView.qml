@@ -1,15 +1,17 @@
 import QtQuick
 import QtQuick.Layouts
 import Vostop
-import Top
 import "logic/ProcActions.js" as ProcActions
 import "logic/ProcText.js" as ProcText
 
-//? The selected process with its actions. Takes no space without a selection.
+//? The selected process with its actions, and what came of the last action.
+//? Stays with the last details when the process exits. Takes no space when
+//? there is neither a process nor an outcome.
 Item {
     id: root
 
-    readonly property bool takesSpace: ProcessModel.selectedPid !== 0
+    readonly property bool hasProcess: ProcView.detailPid !== 0
+    readonly property bool takesSpace: root.hasProcess || ProcessActions.result.text !== ""
     readonly property real minimumWidth: 280
     readonly property bool isRunning: ProcView.selectedState === "running"
     //? What "Set priority" will use
@@ -21,7 +23,7 @@ Item {
     //? To the first control, from where Tab reaches the others
     Connections {
         target: AppActions
-        enabled: root.takesSpace
+        enabled: root.hasProcess
         function onDetailsRequested() {
             niceBox.focusContent()
         }
@@ -43,18 +45,18 @@ Item {
             Layout.alignment: Qt.AlignTop
             widget: "ProcessDetail"
             modelData: ({
-                title: ProcView.selectedName !== ""
-                    ? qsTr("%2, PID %1").arg(ProcessModel.selectedPid).arg(ProcView.selectedName)
-                    : qsTr("PID %1").arg(ProcessModel.selectedPid),
+                title: ProcText.processTitle(ProcView.detailPid, ProcView.selectedName),
                 notice: ProcView.selectedState === "gone" ? qsTr("No longer running or not listed. These are its last details.") : "",
-                facts: ProcText.detailFacts(ProcView.details, ProcView.selectedState),
-                files: root.isRunning ? ProcText.openFilesText(ProcView.openFiles, ProcView.openFilesKnown) : "",
+                facts: !root.hasProcess ? "" : ProcText.detailFacts(ProcView.details, ProcView.selectedState),
+                files: root.isRunning ? ProcText.openFilesText(ProcView.openFiles, ProcView.openFilesKnown,
+                    ProcView.openFilesError) : "",
                 message: ProcessActions.result.text,
                 failed: ProcessActions.result.failed
             })
         }
 
         Flow {
+            visible: root.hasProcess
             Layout.fillWidth: parts.columns === 1
             Layout.preferredWidth: parts.columns === 1 ? -1
                 : niceBox.implicitWidth + setPriority.implicitWidth + endTask.implicitWidth + spacing * 2

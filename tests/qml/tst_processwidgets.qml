@@ -294,7 +294,7 @@ TestCase {
     function test_clicksChooseAndTakeTheFocus() {
         const host = showTable(groupedModel(3))
         mouseClick(findChild(host, "process-2"))
-        compare(intents, [["select", 2]])
+        compare(intents, [["select", Fixture.identity(2)]])
         verify(findChild(host, "keys").activeFocus)
         mouseClick(findChild(host, "title-memory"))
         compare(intents[1], ["sort", "memory"])
@@ -317,8 +317,22 @@ TestCase {
         const row = findChild(host, "process-2")
         mousePress(row)
         model.setProperty(2, "pid", 99)
+        model.setProperty(2, "identity", Fixture.identity(99))
         mouseRelease(row)
-        compare(intents, [["select", 2]])
+        compare(intents, [["select", Fixture.identity(2)]])
+    }
+
+    //? A new process can get the id of the one that was pressed
+    function test_clickIsNotForANewProcessWithTheSameId() {
+        const model = groupedModel(3)
+        const host = showTable(model)
+        const row = findChild(host, "process-2")
+        mousePress(row)
+        model.setProperty(2, "identity", "2:999")
+        mouseRelease(row)
+        compare(intents, [["select", Fixture.identity(2)]])
+        row.Accessible.pressAction()
+        compare(intents[1], ["select", "2:999"])
     }
 
     function test_headingStaysInViewAndIsPushed() {
@@ -669,8 +683,15 @@ TestCase {
     function test_detailShowsOnlyWhatThereIs() {
         const host = show("ProcessDetail", { title: "make, PID 1", facts: "", files: "", notice: "", message: "Failed", failed: true })
         verify(findChild(host, "title").visible)
-        for (const line of ["facts", "files", "notice"])
+        for (const line of ["facts", "files", "notice"]) {
             verify(!findChild(host, line).visible, line)
+            verify(findChild(host, line).Accessible.ignored, line)
+        }
         compare(String(findChild(host, "message").color), String(Theme.dangerText))
+        compare(findChild(host, "message").Accessible.name, "Failed")
+        host.modelData = { title: "make, PID 1", files: "Open files: none" }
+        const files = findChild(host, "files")
+        verify(!files.Accessible.ignored)
+        compare(files.Accessible.name, "Open files: none")
     }
 }

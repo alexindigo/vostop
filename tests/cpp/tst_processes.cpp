@@ -16,6 +16,8 @@
 #include <QtTest>
 
 #include <algorithm>
+#include <initializer_list>
+#include <utility>
 
 using ProcSort::Key;
 using ProcSort::Order;
@@ -36,7 +38,13 @@ struct Process {
 	double gpu = -1;
 	quint64 threads = 1;
 	quint64 ppid = 1;
+	quint64 start = 1;
 };
+
+//? What Top calls the process with this id and start time
+QString identity(quint64 pid, quint64 start = 1) {
+	return QStringLiteral("%1:%2").arg(pid).arg(start);
+}
 
 //? Same roles, columns and signals as ProcessModel
 class ProcessTable : public QAbstractTableModel {
@@ -66,6 +74,8 @@ public:
 		case ProcessModel::IoWriteRateRole: return row.write;
 		case ProcessModel::IoKnownRole: return row.ioKnown;
 		case ProcessModel::CategoryRole: return row.category;
+		case ProcessModel::GpuPctRole: return row.gpu;
+		case ProcessModel::IdentityRole: return identity(row.pid, row.start);
 		}
 		return {};
 	}
@@ -77,8 +87,20 @@ public:
 			{ProcessModel::UserRole, "user"}, {ProcessModel::ThreadsRole, "threads"}, {ProcessModel::StateRole, "state"},
 			{ProcessModel::PpidRole, "ppid"}, {ProcessModel::IoReadRateRole, "ioReadRate"},
 			{ProcessModel::IoWriteRateRole, "ioWriteRate"}, {ProcessModel::IoKnownRole, "ioKnown"},
-			{ProcessModel::CategoryRole, "category"},
+			{ProcessModel::CategoryRole, "category"}, {ProcessModel::GpuPctRole, "gpuPct"},
+			{ProcessModel::IdentityRole, "identity"},
 		};
+	}
+
+	QString identityOf(quint64 pid) const {
+		const int row = rowOf(pid);
+		return row < rowCount() ? identity(pid, m_rows.at(row).start) : QString();
+	}
+
+	bool isLive(const QString& process) const {
+		return std::any_of(m_rows.begin(), m_rows.end(), [&process](const Process& row) {
+			return identity(row.pid, row.start) == process && row.state != QLatin1Char('X') && row.state != QLatin1Char('Z');
+		});
 	}
 
 	void add(const Process& process) {
@@ -197,6 +219,7 @@ QHash<int, int> topTypes() {
 		{ProcessModel::StateRole, QMetaType::QChar}, {ProcessModel::PpidRole, QMetaType::ULongLong},
 		{ProcessModel::IoReadRateRole, QMetaType::Double}, {ProcessModel::IoWriteRateRole, QMetaType::Double},
 		{ProcessModel::IoKnownRole, QMetaType::Bool}, {ProcessModel::CategoryRole, QMetaType::Int},
+		{ProcessModel::GpuPctRole, QMetaType::Double}, {ProcessModel::IdentityRole, QMetaType::QString},
 	};
 }
 
@@ -213,18 +236,51 @@ QStringList list(const char* words) {
 	return QString::fromLatin1(words).split(QLatin1Char(' '), Qt::SkipEmptyParts);
 }
 
-//? A view whose selection is a plain number
+//? A view whose selection behaves like Top's: only a live process can be
+//? selected, and the selection ends before its row changes or goes
 struct ViewFixture {
 	ProcessTable table;
-	quint64 selected = 0;
+	QString selected;
 	int selections = 0;
-	ProcView view{&table, {[this] { return selected; }, [this](quint64 pid) {
+	ProcView view{&table, {[this] { return selected; }, [this](const QString& process) {
 		++selections;
-		if (selected == pid)
-			return;
-		selected = pid;
-		view.selectionMoved();
+		return choose(process);
 	}}};
+
+	bool choose(const QString& process) {
+		if (!process.isEmpty() && !table.isLive(process))
+			return false;
+		if (selected != process) {
+			selected = process;
+			view.selectionMoved();
+		}
+		return true;
+	}
+
+	void letGo(quint64 pid) {
+		if (table.identityOf(pid) == selected)
+			choose({});
+	}
+
+	void exits(quint64 pid) {
+		letGo(pid);
+		table.remove(pid);
+	}
+
+	//? Paused lists keep an exited process
+	void exitsWhilePaused(quint64 pid) {
+		letGo(pid);
+		table.change(pid, [](Process& row) { row.state = QLatin1Char('X'); });
+	}
+
+	//? A new process with the same id between two readings
+	void isReplaced(quint64 pid, const QString& name) {
+		letGo(pid);
+		table.change(pid, [&name](Process& row) {
+			++row.start;
+			row.name = name;
+		});
+	}
 };
 
 QVariantMap section(const ProcView& view, int category) {
@@ -254,6 +310,8 @@ private slots:
 	void reorderKeepsPersistentRows();
 	void categoryChangeMovesTheProcess();
 	void reusedIdIsANewRow();
+	void replacedInPlaceIsANewRow();
+	void replacedInPlaceMovesAlong();
 	void neighborFollowsTheProcess();
 	void viewsShareOrderAndFilter();
 	void sectionOrderIsItsOwn();
@@ -261,12 +319,17 @@ private slots:
 	void restoresStoredChoices();
 	void observersCanReadDuringRestore();
 	void selectionStates();
+	void replacementIsNeverTheSelected();
+	void deselectingIsNotAnExit();
+	void deselectingInTopIsNotAnExit();
 	void openFilesBelongToTheSelection();
+	void openFilesPendingOrFailed();
 	void detailsStayWithTheirProcess();
 	void detailsOfAnExitedProcessAreNotGuessed();
 	void detailsStartOverWithTheSelection();
 	void targetIsTheVeryProcess();
 	void moveSelectionInEveryView();
+	void moveSelectionPassesExitedProcesses();
 	void legacyListHasTopsRowsOnly();
 	void legacyChangesNameTopsRoles();
 	void legacyFollowsStructure();
@@ -276,6 +339,8 @@ private slots:
 	void legacySectionsSort();
 	void legacySectionsFilter();
 	void legacyCollapseIsShared();
+	//? Last, because nothing may run the event loop after it
+	void followsTopsOwnSelection();
 };
 
 void ProcessesTest::init() {
@@ -431,7 +496,9 @@ void ProcessesTest::headingValuesFitTypedProperties() {
 	for (auto role = names.begin(); role != names.end(); ++role)
 		QVERIFY2(grouped.index(0).data(role.key()).isValid(), role.value().constData());
 	QCOMPARE(grouped.index(0).data(GroupedProcModel::PidRole).toInt(), 0);
+	QCOMPARE(grouped.index(0).data(GroupedProcModel::IdentityRole).toString(), QString());
 	QCOMPARE(grouped.rowOfPid(0), -1);
+	QCOMPARE(grouped.rowOfIdentity({}), -1);
 }
 
 void ProcessesTest::filtersCombine() {
@@ -560,29 +627,86 @@ void ProcessesTest::reusedIdIsANewRow() {
 	GroupedProcModel flat(&table, {ProcCategoryProxy::AllCategories}, false);
 	const QPersistentModelIndex old(flat.index(flat.rowOfPid(21)));
 	table.remove(21);
-	table.add({.pid = 21, .name = QStringLiteral("other"), .category = 1, .cpu = 20});
+	table.add({.pid = 21, .name = QStringLiteral("other"), .category = 1, .cpu = 20, .start = 2});
 	QTRY_COMPARE(rows(flat), list("21 11 10 20"));
 	QVERIFY(!old.isValid());
 	QCOMPARE(flat.index(0).data(GroupedProcModel::NameRole).toString(), QStringLiteral("other"));
+}
+
+//? Top keeps the row of an id and changes what is in it. Nothing is removed
+//? there, so the change itself has to tell that the process is another one
+void ProcessesTest::replacedInPlaceIsANewRow() {
+	ProcessTable table;
+	fill(table);
+	GroupedProcModel flat(&table, {ProcCategoryProxy::AllCategories}, false);
+	QAbstractItemModelTester tester(&flat, QAbstractItemModelTester::FailureReportingMode::QtTest);
+	const QPersistentModelIndex old(flat.index(flat.rowOfIdentity(identity(21))));
+	const QPersistentModelIndex other(flat.index(flat.rowOfIdentity(identity(11))));
+	QCOMPARE(old.row(), 0);
+	table.change(21, [](Process& row) {
+		row.start = 2;
+		row.name = QStringLiteral("other");
+	});
+	//? At once, like a removal
+	QVERIFY(!old.isValid());
+	QVERIFY(other.isValid());
+	QCOMPARE(rows(flat), list("21 11 10 20"));
+	QCOMPARE(flat.rowOfIdentity(identity(21)), -1);
+	QCOMPARE(flat.rowOfIdentity(identity(21, 2)), 0);
+	QCOMPARE(flat.rowOfPid(21), 0);
+	QCOMPARE(flat.index(0).data(GroupedProcModel::IdentityRole).toString(), identity(21, 2));
+	QCOMPARE(flat.index(0).data(GroupedProcModel::NameRole).toString(), QStringLiteral("other"));
+
+	//? A further reading of the new one is only a change
+	QSignalSpy inserted(&flat, &QAbstractItemModel::rowsInserted);
+	table.change(21, [](Process& row) { row.memory = 11; });
+	QCOMPARE(inserted.size(), 0);
+}
+
+//? With another place or section the new process is there once, in its own
+void ProcessesTest::replacedInPlaceMovesAlong() {
+	ProcessTable table;
+	fill(table);
+	GroupedProcModel grouped(&table, {0, 1, 2}, true);
+	QAbstractItemModelTester tester(&grouped, QAbstractItemModelTester::FailureReportingMode::QtTest);
+	table.change(21, [](Process& row) {
+		row.start = 2;
+		row.cpu = 0;
+	});
+	QCOMPARE(rows(grouped), list("#0 11 10 #1 20 21 #2"));
+	table.change(21, [](Process& row) {
+		row.start = 3;
+		row.category = 0;
+	});
+	QTRY_COMPARE(rows(grouped), list("#0 11 10 21 #1 20 #2"));
+	QCOMPARE(grouped.rowOfIdentity(identity(21, 3)), 3);
+
+	//? Collapsed, it only counts
+	grouped.setCollapsed(0, true);
+	table.change(21, [](Process& row) { row.start = 4; });
+	QCOMPARE(rows(grouped), list("#0 #1 20 #2"));
+	QCOMPARE(grouped.processCount(), 4);
 }
 
 void ProcessesTest::neighborFollowsTheProcess() {
 	ProcessTable table;
 	fill(table);
 	GroupedProcModel grouped(&table, {0, 1, 2}, true);
-	QCOMPARE(grouped.neighbor(0, 1), 11u);
-	QCOMPARE(grouped.neighbor(0, -1), 20u);
-	QCOMPARE(grouped.neighbor(10, 1), 21u);
-	QCOMPARE(grouped.neighbor(21, -1), 10u);
-	QCOMPARE(grouped.neighbor(20, 1), 20u);
-	QCOMPARE(grouped.neighbor(11, -1), 11u);
+	QCOMPARE(grouped.neighbor({}, 1), identity(11));
+	QCOMPARE(grouped.neighbor({}, -1), identity(20));
+	QCOMPARE(grouped.neighbor(identity(10), 1), identity(21));
+	QCOMPARE(grouped.neighbor(identity(21), -1), identity(10));
+	QCOMPARE(grouped.neighbor(identity(20), 1), identity(20));
+	QCOMPARE(grouped.neighbor(identity(11), -1), identity(11));
+	//? Another process with that id is not where it was
+	QCOMPARE(grouped.neighbor(identity(10, 2), 1), identity(11));
 	table.change(10, [](Process& row) { row.cpu = 50; });
 	grouped.reconcile();
-	QCOMPARE(grouped.neighbor(10, 1), 11u);
+	QCOMPARE(grouped.neighbor(identity(10), 1), identity(11));
 	grouped.setCollapsed(0, true);
-	QCOMPARE(grouped.neighbor(10, 1), 21u);
+	QCOMPARE(grouped.neighbor(identity(10), 1), identity(21));
 	grouped.setCollapsed(1, true);
-	QCOMPARE(grouped.neighbor(10, 1), 0u);
+	QCOMPARE(grouped.neighbor(identity(10), 1), QString());
 }
 
 void ProcessesTest::viewsShareOrderAndFilter() {
@@ -679,29 +803,114 @@ void ProcessesTest::selectionStates() {
 	ViewFixture fixture;
 	fill(fixture.table);
 	QCOMPARE(fixture.view.selectedState(), QStringLiteral("none"));
+	QCOMPARE(fixture.view.detailPid(), 0u);
 	fixture.view.select(0);
+	fixture.view.select(99);
 	QCOMPARE(fixture.selections, 0);
 	fixture.view.select(10);
+	QCOMPARE(fixture.selected, identity(10));
 	QCOMPARE(fixture.view.selectedState(), QStringLiteral("running"));
-	QCOMPARE(fixture.view.selectedTarget().value(QStringLiteral("name")).toString(), QStringLiteral("firefox"));
+	QCOMPARE(fixture.view.selectedTarget(), (QVariantMap{{QStringLiteral("pid"), quint64(10)},
+		{QStringLiteral("name"), QStringLiteral("firefox")}, {QStringLiteral("identity"), identity(10)}}));
 	fixture.view.select(10);
+	QVERIFY(fixture.view.selectIdentity(identity(10)));
 	QCOMPARE(fixture.selections, 1);
 
-	//? Paused lists keep an exited process
-	fixture.table.change(10, [](Process& row) { row.state = QLatin1Char('X'); });
+	fixture.exitsWhilePaused(10);
 	QCOMPARE(fixture.view.selectedState(), QStringLiteral("gone"));
 	QVERIFY(fixture.view.selectedTarget().isEmpty());
-	fixture.table.remove(10);
+	fixture.exits(10);
+	QCoreApplication::processEvents();
 	QCOMPARE(fixture.view.selectedState(), QStringLiteral("gone"));
 	QCOMPARE(fixture.view.selectedName(), QStringLiteral("firefox"));
+	QCOMPARE(fixture.view.detailPid(), 10u);
 
 	//? The id returns: only choosing it again makes it the selected one
-	fixture.table.add({.pid = 10, .name = QStringLiteral("other")});
+	fixture.table.add({.pid = 10, .name = QStringLiteral("other"), .start = 2});
 	QCOMPARE(fixture.view.selectedState(), QStringLiteral("gone"));
+	QVERIFY(!fixture.view.selectIdentity(identity(10)));
+	QCOMPARE(fixture.view.selectedName(), QStringLiteral("firefox"));
 	fixture.view.select(10);
+	QCOMPARE(fixture.selected, identity(10, 2));
 	QCOMPARE(fixture.view.selectedState(), QStringLiteral("running"));
 	QCOMPARE(fixture.view.selectedName(), QStringLiteral("other"));
-	QCOMPARE(fixture.selections, 2);
+
+	//? One that has exited but is still listed cannot be chosen
+	fixture.exitsWhilePaused(11);
+	fixture.view.select(11);
+	QCOMPARE(fixture.view.selectedName(), QStringLiteral("other"));
+	fixture.table.change(20, [](Process& row) { row.state = QLatin1Char('Z'); });
+	QVERIFY(!fixture.view.selectIdentity(identity(20)));
+	QCOMPARE(fixture.view.selectedName(), QStringLiteral("other"));
+}
+
+//? The row stays, only what is in it changes
+void ProcessesTest::replacementIsNeverTheSelected() {
+	ViewFixture fixture;
+	fill(fixture.table);
+	fixture.view.select(10);
+	fixture.view.detailsRead(details(4));
+	QStringList seen;
+	connect(&fixture.view, &ProcView::selectionChanged, this, [&] {
+		seen.append(fixture.view.selectedState() + QLatin1Char(' ') + fixture.view.selectedName());
+	});
+	fixture.isReplaced(10, QStringLiteral("other"));
+	fixture.view.detailsRead(details(9));
+	QCoreApplication::processEvents();
+	QCOMPARE(seen, QStringList{QStringLiteral("gone firefox")});
+	QCOMPARE(fixture.view.detailPid(), 10u);
+	QCOMPARE(fixture.view.details(), details(4));
+	QVERIFY(fixture.view.selectedTarget().isEmpty());
+	QVERIFY(fixture.selected.isEmpty());
+
+	fixture.view.select(10);
+	QCOMPARE(fixture.view.selectedTarget().value(QStringLiteral("identity")).toString(), identity(10, 2));
+	QCOMPARE(fixture.view.selectedName(), QStringLiteral("other"));
+	QVERIFY(fixture.view.details().isEmpty());
+}
+
+void ProcessesTest::deselectingIsNotAnExit() {
+	ViewFixture fixture;
+	fill(fixture.table);
+	fixture.view.select(10);
+	fixture.view.detailsRead(details(4));
+	QStringList seen;
+	connect(&fixture.view, &ProcView::selectionChanged, this, [&] { seen.append(fixture.view.selectedState()); });
+	QVERIFY(fixture.view.selectIdentity({}));
+	QVERIFY(fixture.selected.isEmpty());
+	QCOMPARE(seen, QStringList{QStringLiteral("none")});
+	QCOMPARE(fixture.view.selectedName(), QString());
+	QCOMPARE(fixture.view.detailPid(), 0u);
+	QVERIFY(fixture.view.details().isEmpty());
+
+	//? Also puts away the details of an exited process
+	fixture.view.select(10);
+	fixture.exits(10);
+	QCOMPARE(fixture.view.detailPid(), 10u);
+	QVERIFY(fixture.view.selectIdentity({}));
+	QCOMPARE(fixture.view.selectedState(), QStringLiteral("none"));
+	QCOMPARE(fixture.view.detailPid(), 0u);
+}
+
+//? Top clears its selection in the same way for both, but after an exit the
+//? process is no longer listed as running
+void ProcessesTest::deselectingInTopIsNotAnExit() {
+	ViewFixture fixture;
+	fill(fixture.table);
+	fixture.view.select(10);
+	fixture.choose({});
+	QVERIFY(fixture.view.selectedTarget().isEmpty());
+	QTRY_COMPARE(fixture.view.selectedState(), QStringLiteral("none"));
+	QCOMPARE(fixture.view.detailPid(), 0u);
+
+	//? The next key press does not wait for that, nor start from there
+	fixture.view.select(10);
+	fixture.choose({});
+	fixture.view.moveSelection(QStringLiteral("apps"), 1);
+	QCOMPARE(fixture.selected, identity(11));
+	QCoreApplication::processEvents();
+	QCOMPARE(fixture.view.selectedState(), QStringLiteral("running"));
+	QCOMPARE(fixture.view.detailPid(), 11u);
 }
 
 void ProcessesTest::openFilesBelongToTheSelection() {
@@ -709,15 +918,48 @@ void ProcessesTest::openFilesBelongToTheSelection() {
 	fill(fixture.table);
 	fixture.view.select(10);
 	QVERIFY(!fixture.view.openFilesKnown());
-	fixture.view.openFilesRead({QStringLiteral("/a")});
+	fixture.view.openFilesRead({QStringLiteral("/a")}, true, {});
 	QVERIFY(fixture.view.openFilesKnown());
+	QCOMPARE(fixture.view.openFiles(), QStringList{QStringLiteral("/a")});
+	// Synchronous consumers must never see the previous files under a new name.
+	QList<QStringList> observed;
+	connect(&fixture.view, &ProcView::selectionChanged, this, [&] {
+		observed.append(fixture.view.openFiles());
+	});
 	fixture.view.select(11);
+	QCOMPARE(observed.size(), 1);
+	QVERIFY(observed.first().isEmpty());
+	QVERIFY(!fixture.view.openFilesKnown());
+	QVERIFY(fixture.view.openFiles().isEmpty());
+
+	fixture.view.openFilesRead({QStringLiteral("/b")}, true, {});
+	fixture.isReplaced(11, QStringLiteral("other"));
+	fixture.view.openFilesRead({QStringLiteral("/c")}, true, {});
 	QVERIFY(!fixture.view.openFilesKnown());
 	QVERIFY(fixture.view.openFiles().isEmpty());
 }
 
-//? Top reads details by process id, so a new process with the id of the
-//? selected one delivers its own. They arrive before its row does
+//? No files, no answer yet and no permission are three things
+void ProcessesTest::openFilesPendingOrFailed() {
+	ViewFixture fixture;
+	fill(fixture.table);
+	fixture.view.select(10);
+	fixture.view.openFilesRead({}, false, {});
+	QVERIFY(!fixture.view.openFilesKnown());
+	QCOMPARE(fixture.view.openFilesError(), QString());
+	fixture.view.openFilesRead({}, false, QStringLiteral("Permission denied"));
+	QVERIFY(!fixture.view.openFilesKnown());
+	QCOMPARE(fixture.view.openFilesError(), QStringLiteral("Permission denied"));
+	fixture.view.openFilesRead({}, true, {});
+	QVERIFY(fixture.view.openFilesKnown());
+	QCOMPARE(fixture.view.openFilesError(), QString());
+
+	fixture.view.openFilesRead({}, false, QStringLiteral("Permission denied"));
+	fixture.view.select(11);
+	QCOMPARE(fixture.view.openFilesError(), QString());
+}
+
+//? Whatever arrives once the process has exited, its last details stay
 void ProcessesTest::detailsStayWithTheirProcess() {
 	ViewFixture fixture;
 	fill(fixture.table);
@@ -729,14 +971,13 @@ void ProcessesTest::detailsStayWithTheirProcess() {
 	fixture.view.detailsRead(details(4));
 	QCOMPARE(changes.count(), 2);
 
-	//? Paused lists keep an exited process
-	fixture.table.change(10, [](Process& row) { row.state = QLatin1Char('X'); });
+	fixture.exitsWhilePaused(10);
 	fixture.view.detailsRead(details(7));
 	QCOMPARE(fixture.view.details(), details(4));
-	fixture.table.remove(10);
+	fixture.exits(10);
 	fixture.view.detailsRead(details(8));
 	QCOMPARE(fixture.view.details(), details(4));
-	fixture.table.add({.pid = 10, .name = QStringLiteral("other")});
+	fixture.table.add({.pid = 10, .name = QStringLiteral("other"), .start = 2});
 	fixture.view.detailsRead(details(9));
 	QCOMPARE(fixture.view.selectedName(), QStringLiteral("firefox"));
 	QCOMPARE(fixture.view.details(), details(4));
@@ -749,8 +990,8 @@ void ProcessesTest::detailsOfAnExitedProcessAreNotGuessed() {
 	fixture.view.detailsRead(details(1));
 	QVERIFY(fixture.view.details().isEmpty());
 	fixture.view.select(10);
-	fixture.table.remove(10);
-	fixture.table.add({.pid = 10, .name = QStringLiteral("other")});
+	fixture.exits(10);
+	fixture.table.add({.pid = 10, .name = QStringLiteral("other"), .start = 2});
 	fixture.view.detailsRead(details(9));
 	QVERIFY(fixture.view.details().isEmpty());
 }
@@ -767,8 +1008,8 @@ void ProcessesTest::detailsStartOverWithTheSelection() {
 	QCOMPARE(fixture.view.details(), details(4));
 
 	//? The same id again, but chosen as the new process
-	fixture.table.remove(10);
-	fixture.table.add({.pid = 10, .name = QStringLiteral("other")});
+	fixture.exits(10);
+	fixture.table.add({.pid = 10, .name = QStringLiteral("other"), .start = 2});
 	const QSignalSpy changes(&fixture.view, &ProcView::detailsChanged);
 	fixture.view.select(10);
 	QVERIFY(fixture.view.details().isEmpty());
@@ -783,13 +1024,21 @@ void ProcessesTest::detailsStartOverWithTheSelection() {
 void ProcessesTest::targetIsTheVeryProcess() {
 	ViewFixture fixture;
 	fill(fixture.table);
-	QVERIFY(!fixture.view.isTargetRunning());
-	fixture.view.watchTarget(10);
+	QVERIFY(fixture.view.selectedTarget().isEmpty());
+	fixture.view.select(10);
+	const QVariantMap target = fixture.view.selectedTarget();
+	const QString captured = target.value(QStringLiteral("identity")).toString();
 	fixture.view.select(20);
-	QVERIFY(fixture.view.isTargetRunning());
-	fixture.table.remove(10);
-	fixture.table.add({.pid = 10, .name = QStringLiteral("other")});
-	QVERIFY(!fixture.view.isTargetRunning());
+	QVERIFY(fixture.table.isLive(captured));
+	fixture.exits(10);
+	fixture.table.add({.pid = 10, .name = QStringLiteral("other"), .start = 2});
+	//? What was captured names the old process, never the new one
+	QCOMPARE(target.value(QStringLiteral("name")).toString(), QStringLiteral("firefox"));
+	QVERIFY(!fixture.table.isLive(captured));
+	QVERIFY(!fixture.view.selectIdentity(captured));
+	QCOMPARE(fixture.selected, identity(20));
+	fixture.view.select(10);
+	QVERIFY(fixture.view.selectedTarget().value(QStringLiteral("identity")).toString() != captured);
 }
 
 void ProcessesTest::moveSelectionInEveryView() {
@@ -798,16 +1047,39 @@ void ProcessesTest::moveSelectionInEveryView() {
 	GroupedProcModel* grouped = fixture.view.list(QStringLiteral("grouped"));
 	grouped->reconcile();
 	fixture.view.moveSelection(QStringLiteral("grouped"), 1);
-	QCOMPARE(fixture.selected, 11u);
+	QCOMPARE(fixture.selected, identity(11));
 	fixture.view.moveSelection(QStringLiteral("grouped"), 2);
-	QCOMPARE(fixture.selected, 21u);
+	QCOMPARE(fixture.selected, identity(21));
 	//? Not in this list, so it starts at the end the key points from
 	fixture.view.moveSelection(QStringLiteral("apps"), -1);
-	QCOMPARE(fixture.selected, 10u);
+	QCOMPARE(fixture.selected, identity(10));
 	fixture.view.moveSelection(QStringLiteral("all"), -1);
-	QCOMPARE(fixture.selected, 11u);
+	QCOMPARE(fixture.selected, identity(11));
 	fixture.view.moveSelection(QStringLiteral("nonsense"), 1);
-	QCOMPARE(fixture.selected, 11u);
+	QCOMPARE(fixture.selected, identity(11));
+}
+
+//? Paused lists keep them, and they cannot be selected
+void ProcessesTest::moveSelectionPassesExitedProcesses() {
+	ViewFixture fixture;
+	fill(fixture.table);
+	const QString all = QStringLiteral("all");
+	fixture.view.list(all)->reconcile();
+	QCOMPARE(rows(*fixture.view.list(all)), list("21 11 10 20"));
+	fixture.view.select(21);
+	fixture.exitsWhilePaused(11);
+	fixture.view.moveSelection(all, 1);
+	QCOMPARE(fixture.selected, identity(10));
+	fixture.view.moveSelection(all, -1);
+	QCOMPARE(fixture.selected, identity(21));
+
+	//? From where the selected one was when it exited
+	fixture.view.moveSelection(all, 1);
+	fixture.exitsWhilePaused(10);
+	QCoreApplication::processEvents();
+	QCOMPARE(fixture.view.selectedState(), QStringLiteral("gone"));
+	fixture.view.moveSelection(all, 1);
+	QCOMPARE(fixture.selected, identity(20));
 }
 
 //? Panels of the first release: every role, with the value and type of Top
@@ -852,13 +1124,13 @@ void ProcessesTest::legacyChangesNameTopsRoles() {
 	QVERIFY(changed.first().at(2).value<QList<int>>().isEmpty());
 	QCOMPARE(legacy.index(3, 0).data(ProcessModel::MemBytesRole).toInt(), 60);
 
-	//? Not mistaken for one of the old roles, none of which has the GPU use
+	//? Named as in Top, where the column and the role have the GPU use
 	changed.clear();
 	fixture.table.setGpu(true);
 	QVERIFY(!changed.isEmpty());
 	for (const QList<QVariant>& change : std::as_const(changed))
 		QCOMPARE(change.at(2).value<QList<int>>(), QList<int>{ProcessModel::GpuPctRole});
-	QVERIFY(!legacy.roleNames().contains(ProcessModel::GpuPctRole));
+	QCOMPARE(legacy.roleNames().value(ProcessModel::GpuPctRole), QByteArray("gpuPct"));
 }
 
 void ProcessesTest::legacyFollowsStructure() {
@@ -937,6 +1209,7 @@ void ProcessesTest::legacyRowWithoutProcessKeepsItsTypes() {
 			QCOMPARE(going.data(ProcessModel::CategoryRole).toInt(), row < 2 ? 0 : 1);
 			QCOMPARE(going.data(ProcessModel::PidRole).toULongLong(), 0u);
 			QCOMPARE(going.data(ProcessModel::NameRole).toString(), QString());
+			QCOMPARE(going.data(ProcessModel::IdentityRole).toString(), QString());
 			QCOMPARE(going.data(ProcessModel::IoKnownRole).toBool(), false);
 			//? Top names no such role
 			QVERIFY(!going.data(GroupedProcModel::IsHeaderRole).isValid());
@@ -1055,6 +1328,54 @@ void ProcessesTest::legacyCollapseIsShared() {
 	legacy.setSystemCollapsed(true);
 	QVERIFY(legacy.systemCollapsed());
 	QVERIFY(Settings::instance()->groupCollapsedSystem());
+}
+
+//? The real ProcessModel fed by hand, for the order in which it tells of a
+//? change. Its collector starts with the event loop, which never runs here
+void ProcessesTest::followsTopsOwnSelection() {
+	const auto reading = [](std::initializer_list<std::pair<quint64, const char*>> processes, quint64 start) {
+		ProcSnapshot snapshot;
+		snapshot.valid = true;
+		for (const auto& [pid, name] : processes) {
+			ProcSnapshot::Row row;
+			row.pid = pid;
+			row.startTicks = start;
+			row.name = QString::fromLatin1(name);
+			row.state = 'S';
+			snapshot.rows.append(row);
+		}
+		return snapshot;
+	};
+	ProcessModel& top = ProcessModel::instance();
+	ProcView& view = ProcView::instance();
+	top.update(reading({{10, "firefox"}, {11, "editor"}}, 100));
+	const GroupedProcModel* all = view.list(QStringLiteral("all"));
+	view.select(10);
+	QCOMPARE(top.selectedIdentity(), identity(10, 100));
+	QCOMPARE(view.selectedTarget(), (QVariantMap{{QStringLiteral("pid"), quint64(10)},
+		{QStringLiteral("name"), QStringLiteral("firefox")}, {QStringLiteral("identity"), identity(10, 100)}}));
+
+	QStringList seen;
+	const auto watching = connect(&view, &ProcView::selectionChanged, this, [&] {
+		seen.append(view.selectedState() + QLatin1Char(' ') + view.selectedName());
+	});
+	top.update(reading({{10, "other"}, {11, "editor"}}, 200));
+	disconnect(watching);
+	QCOMPARE(seen, QStringList{QStringLiteral("gone firefox")});
+	QCOMPARE(top.selectedPid(), 0u);
+	QCOMPARE(view.detailPid(), 10u);
+	QVERIFY(view.selectedTarget().isEmpty());
+	QCOMPARE(all->rowOfIdentity(identity(10, 100)), -1);
+	QVERIFY(all->rowOfIdentity(identity(10, 200)) >= 0);
+
+	view.select(10);
+	QCOMPARE(top.selectedIdentity(), identity(10, 200));
+	QCOMPARE(view.selectedName(), QStringLiteral("other"));
+	top.update(reading({{11, "editor"}}, 200));
+	QCOMPARE(view.selectedState(), QStringLiteral("gone"));
+	QCOMPARE(view.selectedName(), QStringLiteral("other"));
+	QVERIFY(view.selectIdentity({}));
+	QCOMPARE(view.selectedState(), QStringLiteral("none"));
 }
 
 int main(int argc, char* argv[]) {

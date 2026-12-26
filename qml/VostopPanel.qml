@@ -31,7 +31,7 @@ Item {
     readonly property var panelItem: content.item
     readonly property string panelTitle: root.panelItem && root.panelItem.panelTitle !== undefined
         ? String(root.panelItem.panelTitle) : ""
-    readonly property real minimumWidth: (root.panelItem ? Number(root.panelItem.minimumWidth ?? 0) : 0) + root.panelGap * 2
+    readonly property real minimumWidth: content.minimumWidth + root.panelGap * 2
     readonly property bool takesSpace: !root.panelItem || root.panelItem.takesSpace !== false
 
     function applyProps(panel) {

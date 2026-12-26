@@ -1,7 +1,6 @@
 import Vostop
 
-//? Details, priority and End Task of the selected process. Hidden while none
-//? is selected.
+//? Details and controls for the selection, plus the last action result.
 ProcessDetailView {
     property string panelTitle: qsTr("Selected process")
 }

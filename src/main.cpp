@@ -14,6 +14,10 @@ int main(int argc, char *argv[])
     QGuiApplication::setOrganizationName(QStringLiteral("vostop"));
     QGuiApplication::setApplicationName(QStringLiteral("vostop"));
 
+    //? Stored choices must reach the collectors before any QML can start them,
+    //? also with a layout that never uses Settings itself
+    Settings::instance();
+
     //? The collector engine (topqml's TopEngine) starts lazily on the first
     //? Top singleton touch — no wiring here. Snapshot metatypes, the worker
     //? thread, and the monitor connections all live in the library now.
