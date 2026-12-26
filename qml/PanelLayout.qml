@@ -55,11 +55,40 @@ Item {
         return null
     }
 
+    //? Details can grow after the keyboard gets there, for example when
+    //? open files arrive. Follow only a requested reveal, until the user
+    //? scrolls or moves focus elsewhere.
+    property Item revealTarget: null
+
     function revealFocus() {
+        root.revealTarget = root.focusArea() ? root.Window.activeFocusItem : null
+        root.updateReveal()
+    }
+
+    function updateReveal() {
+        if (!root.revealTarget || !root.revealTarget.activeFocus)
+            return
         const area = root.focusArea()
         if (area)
             scroller.contentY = LayoutTree.revealedY(scroller.contentY, scroller.height, scroller.contentHeight,
                 area.mapToItem(scroller.contentItem, 0, 0).y, area.height)
+    }
+
+    Connections {
+        target: root.revealTarget
+        function onActiveFocusChanged() {
+            root.revealTarget = null
+        }
+    }
+
+    Connections {
+        target: root.revealTarget ? root.focusArea() : null
+        function onHeightChanged() {
+            Qt.callLater(root.updateReveal)
+        }
+        function onYChanged() {
+            Qt.callLater(root.updateReveal)
+        }
     }
 
     //? These move the keyboard to a panel that may be out of view. Later,
@@ -257,9 +286,12 @@ Item {
         contentHeight: rootArea.height + root.inset * 2
         boundsBehavior: Flickable.StopAtBounds
         interactive: scroller.contentHeight > scroller.height
+        onMovementStarted: root.revealTarget = null
 
         ScrollBar.vertical: ScrollBar {
+            id: scrollBar
             objectName: "layoutScrollBar"
+            onPressedChanged: if (scrollBar.pressed) root.revealTarget = null
             policy: scroller.interactive ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff
             palette.mid: Theme.text2
             padding: 1

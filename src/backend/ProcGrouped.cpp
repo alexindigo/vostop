@@ -308,10 +308,12 @@ void GroupedProcModel::scheduleReconcile() {
 	if (m_scheduled)
 		return;
 	m_scheduled = true;
-	QMetaObject::invokeMethod(this, [this] {
-		if (m_scheduled)
-			reconcile();
-	}, Qt::QueuedConnection);
+	QMetaObject::invokeMethod(this, &GroupedProcModel::settle, Qt::QueuedConnection);
+}
+
+void GroupedProcModel::settle() {
+	if (m_scheduled)
+		reconcile();
 }
 
 //? A view reads a row again when it is told of a change. While the rows still

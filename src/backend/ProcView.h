@@ -137,6 +137,7 @@ private:
 	void replaceOrder(const ProcSort::Order& order);
 	void applyOrders();
 	void refreshGpuAvailable();
+	void settleLists();
 	void refreshSections();
 	void refreshSelected();
 	void replaceDetails(const QVariantMap& details);

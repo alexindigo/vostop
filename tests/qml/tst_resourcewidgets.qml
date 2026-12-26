@@ -100,16 +100,16 @@ TestCase {
     }
 
     function test_textFits_data() {
-        const long = "a label much longer than eighty pixels"
+        const longLabel = "a label much longer than eighty pixels"
         return [
             { tag: "short", set: { text: "a" }, fits: true },
-            { tag: "overflows", set: { text: long }, fits: false },
-            { tag: "overflows to the left", set: { text: long, horizontalAlignment: Text.AlignRight }, fits: false },
-            { tag: "overflows both ways", set: { text: long, horizontalAlignment: Text.AlignHCenter }, fits: false },
-            { tag: "elided", set: { text: long, elide: Text.ElideRight }, fits: true },
-            { tag: "elided at the right", set: { text: long, elide: Text.ElideRight, horizontalAlignment: Text.AlignRight }, fits: true },
-            { tag: "clipped", set: { text: long, clip: true }, fits: true },
-            { tag: "elided but outside", set: { text: long, elide: Text.ElideRight, x: 20 }, fits: false },
+            { tag: "overflows", set: { text: longLabel }, fits: false },
+            { tag: "overflows to the left", set: { text: longLabel, horizontalAlignment: Text.AlignRight }, fits: false },
+            { tag: "overflows both ways", set: { text: longLabel, horizontalAlignment: Text.AlignHCenter }, fits: false },
+            { tag: "elided", set: { text: longLabel, elide: Text.ElideRight }, fits: true },
+            { tag: "elided at the right", set: { text: longLabel, elide: Text.ElideRight, horizontalAlignment: Text.AlignRight }, fits: true },
+            { tag: "clipped", set: { text: longLabel, clip: true }, fits: true },
+            { tag: "elided but outside", set: { text: longLabel, elide: Text.ElideRight, x: 20 }, fits: false },
             { tag: "item outside, glyphs inside", set: { text: "a", x: 20 }, fits: true },
             { tag: "glyphs at the end outside", set: { text: "a", x: 20, horizontalAlignment: Text.AlignRight }, fits: false }
         ]
