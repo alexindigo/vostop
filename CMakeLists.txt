@@ -6,9 +6,9 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_AUTOMOC ON)
 
 find_package(Qt6 6.10 REQUIRED COMPONENTS Quick QuickControls2)
-find_package(topqml 0.2.0 REQUIRED)
+find_package(topqml 0.3.0 REQUIRED)
 
-# The first identity-aware sources and the older release both report 0.2.0.
+# Check the installed headers as well as the package version.
 function(check_topqml)
     set(CMAKE_TRY_COMPILE_TARGET_TYPE STATIC_LIBRARY)
     try_compile(has_process_identity "${CMAKE_CURRENT_BINARY_DIR}/topqml-check"

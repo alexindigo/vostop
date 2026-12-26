@@ -29,8 +29,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: alexindigo/topqml
-          # First merged revision with process identity support.
-          ref: 17ea04fea62c4f5aebb0cf81fbc53f9e8e07bfb5
+          ref: c48e700345fa11fe2df12cf9a48f3470e6ee4602 # v0.3.0
           path: topqml
           persist-credentials: false
       - name: Set up workspace
