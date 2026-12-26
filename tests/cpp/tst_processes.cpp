@@ -313,6 +313,9 @@ private slots:
 	void replacedInPlaceIsANewRow();
 	void replacedInPlaceMovesAlong();
 	void neighborFollowsTheProcess();
+	void navigationAfterFilterClear();
+	void navigationAfterSectionChange();
+	void navigationAfterSort();
 	void viewsShareOrderAndFilter();
 	void sectionOrderIsItsOwn();
 	void collapseIsStored();
@@ -707,6 +710,51 @@ void ProcessesTest::neighborFollowsTheProcess() {
 	QCOMPARE(grouped.neighbor(identity(10), 1), identity(21));
 	grouped.setCollapsed(1, true);
 	QCOMPARE(grouped.neighbor(identity(10), 1), QString());
+}
+
+//? The next key can arrive before a queued collector update. No event loop
+//? turn between a user command and the first navigation using its result.
+void ProcessesTest::navigationAfterFilterClear() {
+	ViewFixture fixture;
+	fill(fixture.table);
+	fixture.exitsWhilePaused(21);
+	const QString grouped = QStringLiteral("grouped");
+	const QString all = QStringLiteral("all");
+	fixture.view.list(grouped)->reconcile();
+	fixture.view.list(all);
+	fixture.view.setFilter(QStringLiteral("make"));
+	fixture.view.moveSelection(grouped, 1);
+	QVERIFY(fixture.selected.isEmpty());
+	fixture.view.setFilter({});
+	fixture.view.moveSelection(grouped, 1);
+	QCOMPARE(fixture.selected, identity(11));
+	QCOMPARE(section(fixture.view, 1).value(QStringLiteral("row")).toInt(), 3);
+	fixture.view.moveSelection(all, 1);
+	QCOMPARE(fixture.selected, identity(10));
+}
+
+void ProcessesTest::navigationAfterSectionChange() {
+	ViewFixture fixture;
+	fill(fixture.table);
+	const QString grouped = QStringLiteral("grouped");
+	fixture.view.list(grouped)->reconcile();
+	fixture.view.setSectionFilter(0, QStringLiteral("no match"));
+	fixture.view.setSectionFilter(0, {});
+	fixture.view.moveSelection(grouped, 1);
+	QCOMPARE(fixture.selected, identity(11));
+	fixture.view.sortSection(0, QStringLiteral("pid"), false);
+	fixture.view.moveSelection(grouped, -1);
+	QCOMPARE(fixture.selected, identity(10));
+}
+
+void ProcessesTest::navigationAfterSort() {
+	ViewFixture fixture;
+	fill(fixture.table);
+	const QString all = QStringLiteral("all");
+	fixture.view.list(all);
+	QVERIFY(fixture.view.sortBy(QStringLiteral("pid"), false));
+	fixture.view.moveSelection(all, 1);
+	QCOMPARE(fixture.selected, identity(10));
 }
 
 void ProcessesTest::viewsShareOrderAndFilter() {

@@ -140,7 +140,7 @@ void ProcView::setFilter(const QString& filter) {
 		section->setGlobalFilter(filter);
 	for (const GroupedProcModel* flat : std::as_const(m_flat))
 		flat->sections().first()->setGlobalFilter(filter);
-	refreshSections();
+	settleLists();
 	emit filterChanged();
 }
 
@@ -177,8 +177,18 @@ void ProcView::applyOrders() {
 		section->setOrder(ProcSort::effectiveOrder(m_sectionOrders.value(section->category(), m_order), m_gpuAvailable));
 	for (const GroupedProcModel* flat : std::as_const(m_flat))
 		flat->sections().first()->setOrder(shownOrder());
-	refreshSections();
+	settleLists();
 	emit sortChanged();
+}
+
+//? Collector changes are batched, but a filter or sort may be followed by
+//? a key press in the same turn. Publish the choices with their rows.
+void ProcView::settleLists() {
+	for (GroupedProcModel* flat : m_flat.values())
+		flat->settle();
+	m_grouped->settle();
+	//? A choice can change without moving a row.
+	refreshSections();
 }
 
 void ProcView::setGrouped(bool grouped) {
@@ -220,7 +230,7 @@ void ProcView::refreshSections() {
 void ProcView::setSectionFilter(int category, const QString& filter) {
 	if (ProcCategoryProxy* section = m_grouped->section(category)) {
 		section->setSectionFilter(filter);
-		refreshSections();
+		settleLists();
 	}
 }
 

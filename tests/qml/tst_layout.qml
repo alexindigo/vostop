@@ -356,8 +356,17 @@ TestCase {
         layout.revealFocus()
         compare(scroller.contentY, 8 + 300 + 200 - layout.height)
 
+        //? The selected panel can grow when a delayed reply fills another line.
+        low.contentHeight = 240
+        tryCompare(scroller, "contentY", 8 + 300 + 240 - layout.height)
+        compare(low.mapToItem(layout, 0, low.height).y, layout.height)
+
         tall.forceActiveFocus()
         compare(layout.focusArea(), tall)
+        low.contentHeight = 260
+        tryCompare(low, "height", 260)
+        verify(waitForPolish(testCase.Window.window))
+        compare(scroller.contentY, 8 + 300 + 240 - layout.height, "the previous panel no longer owns the scroll")
 
         testCase.forceActiveFocus()
         compare(layout.focusArea(), null, "the keyboard is elsewhere")

@@ -109,9 +109,13 @@ Item {
 
         function test_listShowsProcessesInSections() {
             tryVerify(() => groupedList.count > 0 && groupedList.count === GroupedProcModel.rowCount())
-            tryVerify(() => groupedList.itemAtIndex(0) !== null)
+            //? After expanding a section the count is current before the delegates are.
+            groupedList.positionViewAtIndex(0, ListView.Beginning)
             const row = groupedList.itemAtIndex(0)
+            verify(row !== null)
+            compare(row.index, 0)
             verify(row.model.pid > 0, "no heading among the rows")
+            compare(row.model.pid, GroupedProcModel.data(GroupedProcModel.index(0, 0), ProcessModel.PidRole))
             compare(row.stateText.length, 1)
             compare(row.model.isHeader, undefined)
             compare(typeof row.model.ioKnown, "boolean")

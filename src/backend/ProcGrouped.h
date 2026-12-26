@@ -126,6 +126,8 @@ public:
 	//* and not leaving the list. Without `identity` in it, the first or the last
 	//* one; empty when no process is shown. Passes over exited ones
 	QString neighbor(const QString& identity, int steps) const;
+	//* Finish a pending batch before the next user command reads the list
+	void settle();
 
 public slots:
 	//* Brings the rows in line with the sections, telling views only what
