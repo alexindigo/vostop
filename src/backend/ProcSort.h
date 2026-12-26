@@ -37,8 +37,8 @@ QString keyName(Key key);
 std::optional<Key> keyFromName(const QString& name);
 QStringList keyNames();
 
-//* Per-process GPU use of a source row. Top has no named role for it, only the
-//* display value of a column that comes and goes; -1 without a reading
+//* Per-process GPU use of a source row, from the display value of a column that
+//* comes and goes; -1 without a reading
 double gpuReading(const QModelIndex& source);
 
 //* Bytes per second, -1 when they cannot be read for this process

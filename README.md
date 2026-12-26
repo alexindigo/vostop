@@ -9,8 +9,11 @@ How it looks (theme), what is on screen (layout) and how each part is drawn
 
 ## Build and install
 
-Needs CMake 3.21, a C++20 compiler, Qt 6 with Qt Quick and Quick Controls,
-and topqml 0.2.0 or later.
+Needs CMake 3.21, a C++20 compiler, Qt 6.10 or newer with Qt Quick and
+Quick Controls, and [topqml](https://github.com/alexindigo/topqml) with
+process identity support. The topqml 0.2.0 release lacks this API. Build
+and install topqml from its current sources first. Tests also need Qt Test
+and Quick Test.
 
 ```sh
 cmake -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr/local
@@ -19,8 +22,10 @@ sudo cmake --install build
 vostop
 ```
 
-The bundled files go to `<prefix>/share/vostop`. The examples below assume
-`/usr/local`.
+Set the install prefix when configuring: Vostop looks for bundled files
+in `<prefix>/share/vostop`. The examples below assume `/usr/local`.
+For a private topqml prefix, pass `-DCMAKE_PREFIX_PATH=/path/to/prefix`
+and add its `lib` to `LD_LIBRARY_PATH` and `lib/qt6/qml` to `QML_IMPORT_PATH`.
 
 ## Settings
 
@@ -280,7 +285,7 @@ options.
 | 11 | `SensorList` | `showPower` |
 | 12 | `ProcessTable` | `category` (`all`, `apps`, `background`, `system`), `columns` |
 | 13 | `ProcessToolbar` | `items` (`filter`, `view`, `hideKernel`, `pause`, `info`, `endTask`) |
-| 14 | `ProcessDetail` | None. Takes no space while no process is selected |
+| 14 | `ProcessDetail` | None. Hidden until there is a selection or an action result |
 | 15 | `Heading` | `title`, `subtitle` |
 | 16 | `PageTabs` | `group` |
 | 17 | `MenuBar` | `menus` |
@@ -332,15 +337,19 @@ where the layout has them.
 | 3 | `/` | Goes to the search, in layouts that have one |
 | 4 | `k`, or End Task | Asks, then ends the selected process |
 | 5 | Grouped | Lists Apps, Background and System separately. Each can be collapsed, sorted and filtered |
-| 6 | Pause | Holds the list still until you resume |
+| 6 | Pause | Freezes list membership. If you start paused, the first scan fills the list |
 | 7 | Hide kernel threads | Leaves them out of the list |
 | 8 | Nice, Renice | Sets the priority. Lower numbers run first and usually need more rights |
 
-End Task sends SIGTERM so the process can close properly, then SIGKILL three
-seconds later. Unsaved work in that process is lost.
+End Task sends SIGTERM to the process you confirmed. If it is still running
+after three seconds, topqml sends SIGKILL through the same Linux process
+handle (pidfd). Unsaved work can be lost. If the handle cannot be opened,
+the action fails. Renice checks the process identity immediately before
+changing the priority. Linux only accepts a numeric PID for that last step,
+so a small race remains if the PID is reused.
 
-With topqml 0.2.0, the process details show "Open files: unavailable" because
-that version does not deliver the list of open files.
+Open files are read when you select a process. You may lack permission to
+see files opened by another user.
 
 ## Tests
 

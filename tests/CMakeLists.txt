@@ -31,6 +31,11 @@ target_link_libraries(tst_appearance PRIVATE vostop_module Qt6::Test)
 target_compile_definitions(tst_appearance PRIVATE VOSTOP_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
 add_test(NAME appearance COMMAND tst_appearance)
 
+qt_add_executable(tst_settings cpp/tst_settings.cpp)
+target_link_libraries(tst_settings PRIVATE vostop_module Qt6::Test)
+add_test(NAME settings COMMAND tst_settings)
+set_tests_properties(settings PROPERTIES LABELS unit ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
 qt_add_executable(tst_processes cpp/tst_processes.cpp)
 target_link_libraries(tst_processes PRIVATE vostop_module Qt6::Test)
 add_test(NAME processes COMMAND tst_processes)

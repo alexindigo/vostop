@@ -148,6 +148,24 @@ TestCase {
         }
     }
 
+    //? Beside a panel that needs its width, an error keeps enough to be read
+    function test_errorsKeepTheirWidth_data() {
+        return [
+            { tag: "invalid node", node: { _invalid: true, _error: "node says no" }, tile: "layoutError" },
+            { tag: "missing panel", node: { source: "NoSuchPanel" }, tile: "errorTile" }
+        ]
+    }
+
+    function test_errorsKeepTheirWidth(data) {
+        const layout = createTemporaryObject(layoutComponent, testCase, { tree: Fixture.box("rows",
+            [Fixture.node(data.node), Fixture.node({ children: [], minWidth: 300 })], { gap: 10 }) })
+        tryVerify(() => findChild(layout, data.tile)?.visible === true)
+        const tile = findChild(layout, data.tile)
+        tryCompare(layout, "minimumWidth", tile.implicitWidth + 10 + 300)
+        layout.width = layout.minimumWidth
+        tryCompare(tile, "width", tile.implicitWidth)
+    }
+
     function test_frameSlots() {
         const frame = createTemporaryObject(frameComponent, testCase)
         const body = findChild(frame, "body")

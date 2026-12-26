@@ -5,8 +5,23 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_AUTOMOC ON)
 
-find_package(Qt6 REQUIRED COMPONENTS Quick QuickControls2)
-find_package(topqml REQUIRED)
+find_package(Qt6 6.10 REQUIRED COMPONENTS Quick QuickControls2)
+find_package(topqml 0.2.0 REQUIRED)
+
+# The first identity-aware sources and the older release both report 0.2.0.
+function(check_topqml)
+    set(CMAKE_TRY_COMPILE_TARGET_TYPE STATIC_LIBRARY)
+    try_compile(has_process_identity "${CMAKE_CURRENT_BINARY_DIR}/topqml-check"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/backend/TopqmlContract.cpp"
+        LINK_LIBRARIES topqml::topqml
+        OUTPUT_VARIABLE details)
+    if(NOT has_process_identity)
+        message(FATAL_ERROR
+            "Vostop needs topqml with process identity support. "
+            "Update topqml and check CMAKE_PREFIX_PATH.\n${details}")
+    endif()
+endfunction()
+check_topqml()
 
 qt_standard_project_setup()
 
@@ -57,6 +72,7 @@ qt_add_qml_module(vostop_module
     IMPORT_PATH ${TOPQML_IMPORT_PATH}
     SOURCES
         src/backend/Settings.h
+        src/backend/SettingsValues.h
         src/backend/Settings.cpp
         src/backend/ProcGrouped.h
         src/backend/ProcGrouped.cpp
@@ -142,6 +158,8 @@ target_link_libraries(vostop PRIVATE vostop_module vostop_moduleplugin Qt6::Quic
 
 include(GNUInstallDirs)
 install(TARGETS vostop RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+install(FILES LICENSE DESTINATION ${CMAKE_INSTALL_DATADIR}/licenses/vostop)
+install(FILES THIRD-PARTY-NOTICES DESTINATION ${CMAKE_INSTALL_DOCDIR})
 install(DIRECTORY panels/ DESTINATION share/vostop/panels FILES_MATCHING PATTERN "*.qml")
 install(DIRECTORY widgets/ DESTINATION share/vostop/widgets FILES_MATCHING PATTERN "*.qml")
 install(DIRECTORY layouts/ DESTINATION share/vostop/layouts FILES_MATCHING PATTERN "*.json")

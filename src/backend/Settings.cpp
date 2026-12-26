@@ -2,6 +2,7 @@
  * vostop — Settings singleton (implementation).
  */
 #include "Settings.h"
+#include "SettingsValues.h"
 
 #include <topqml/TopConfig.h>
 
@@ -32,11 +33,11 @@ Settings::Settings(QObject* parent)
 void Settings::loadCache() {
 	QSettings store;
 	m_lock.lockForWrite();
-	for (const QString& key : store.allKeys())
-		m_cache.insert(key, store.value(key));
-	//? Phase-2 defaults (btop defaults; sensor/battery/watts OFF until phase 5)
+	//? Missing and unusable values become the default in memory only. Loading
+	//? never writes, so the file keeps them, and keys that are not known here
 #define X(type, Name, key, def) \
-	if (not m_cache.contains(QStringLiteral(key))) m_cache.insert(QStringLiteral(key), QVariant::fromValue<type>(def));
+	m_cache.insert(QStringLiteral(key), normalizedSettingValue(QStringLiteral(key), \
+		store.value(QStringLiteral(key)), QVariant::fromValue<type>(def)));
 	SETTINGS_DSL
 	UI_SETTINGS_DSL
 #undef X
@@ -80,13 +81,15 @@ QString Settings::getS(const QString& key) {
 
 #define X(type, Name, key, def) \
 	void Settings::set_##Name(const type& v) { \
+		const QVariant effective = normalizedSettingValue(QStringLiteral(key), \
+			QVariant::fromValue<type>(v), QVariant::fromValue<type>(def)); \
 		{ \
 			QWriteLocker lock(&m_lock); \
-			if (m_cache.value(QStringLiteral(key)).value<type>() == v) return; \
-			m_cache.insert(QStringLiteral(key), QVariant::fromValue<type>(v)); \
+			if (m_cache.value(QStringLiteral(key)) == effective) return; \
+			m_cache.insert(QStringLiteral(key), effective); \
 		} \
-		persist(key, QVariant::fromValue<type>(v)); \
-		TopConfig::instance()->set_##Name(v); \
+		persist(key, effective); \
+		TopConfig::instance()->set_##Name(effective.value<type>()); \
 		emit Name##Changed(); \
 	}
 	SETTINGS_DSL
@@ -95,12 +98,14 @@ QString Settings::getS(const QString& key) {
 //? Same cache/persist/emit shape, NO TopConfig forwarding (see UI_SETTINGS_DSL)
 #define X(type, Name, key, def) \
 	void Settings::set_##Name(const type& v) { \
+		const QVariant effective = normalizedSettingValue(QStringLiteral(key), \
+			QVariant::fromValue<type>(v), QVariant::fromValue<type>(def)); \
 		{ \
 			QWriteLocker lock(&m_lock); \
-			if (m_cache.value(QStringLiteral(key)).value<type>() == v) return; \
-			m_cache.insert(QStringLiteral(key), QVariant::fromValue<type>(v)); \
+			if (m_cache.value(QStringLiteral(key)) == effective) return; \
+			m_cache.insert(QStringLiteral(key), effective); \
 		} \
-		persist(key, QVariant::fromValue<type>(v)); \
+		persist(key, effective); \
 		emit Name##Changed(); \
 	}
 	UI_SETTINGS_DSL

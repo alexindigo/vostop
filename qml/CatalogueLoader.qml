@@ -34,6 +34,7 @@ Item {
 
     implicitWidth: root.failed ? tile.implicitWidth : holder.implicitWidth
     implicitHeight: root.failed ? tile.implicitHeight : holder.implicitHeight
+    readonly property real minimumWidth: root.failed ? tile.minimumWidth : Number(root.item?.minimumWidth ?? 0)
 
     function describeMissing() {
         return qsTr("Not found in your %1 or the installed ones.").arg(root.kind)

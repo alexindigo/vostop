@@ -1,21 +1,23 @@
-vostop — THIRD-PARTY NOTICES
+vostop - THIRD-PARTY NOTICES
 ============================
 
-This file lists third-party code incorporated into vostop and their licenses.
+This file records attribution for vostop's collector dependency, topqml.
+Vostop is distributed under GNU GPL version 3; see the installed LICENSE.
 
 1. btop
 -------
 
-Portions of the CPU and memory collectors (and, in later phases, disk, network,
-GPU, sensor and process collectors) are derived from btop:
+The collectors live in topqml, rather than in vostop. topqml includes
+btop-derived CPU, memory, disk, network, GPU, sensor and process collection
+code under the Apache License, Version 2.0:
 
-    Project:   btop — Resource monitor
+    Project:   btop - Resource monitor
     Author:    Aristocratos (jakob@qvantnet.com) and btop contributors
     Version:   commit 956050716f290f529cd51d271b3d7e36eb1a22f0 (2026-09-01)
     Source:    https://github.com/aristocratos/btop
     License:   Apache License, Version 2.0 (text below)
 
-The vendored files carry their original copyright headers. The collection
+The btop-derived files in topqml retain their original attribution. The collection
 logic (/proc and /sys parsing and math) is kept from btop; terminal user
 interface couplings (drawing, input, menu, theme, config, logging, formatting)
 are not used and have been replaced with Qt-native equivalents.

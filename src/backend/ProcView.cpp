@@ -25,11 +25,6 @@ std::optional<int> flatCategory(const QString& view) {
 	return category >= 0 ? std::optional<int>(static_cast<int>(category)) : std::nullopt;
 }
 
-//? While the list is paused, an exited process stays in it with state X
-bool isRunning(const QPersistentModelIndex& process) {
-	return process.isValid() && process.data(ProcessModel::StateRole).toString() != QLatin1String("X");
-}
-
 bool storedCollapsed(int category) {
 	const Settings* settings = Settings::instance();
 	return category == 0 ? settings->groupCollapsedApps()
@@ -54,14 +49,6 @@ void storeOrder(const ProcSort::Order& order) {
 		settings->set_procSorting(legacy->sorting);
 		settings->set_procReversed(legacy->reversed);
 	}
-}
-
-void selectInTop(quint64 pid) {
-	ProcessModel& processes = ProcessModel::instance();
-	if (processes.selectedPid() == pid)
-		processes.requestOpenFiles(pid);
-	else
-		processes.setSelectedPid(pid);
 }
 
 //? What ProcText.detailFacts reads, or nothing without a valid reading
@@ -91,7 +78,7 @@ ProcView::ProcView(QAbstractItemModel* source, Selection selection, QObject* par
 	connect(source, &QAbstractItemModel::rowsRemoved, this, &ProcView::refreshSelected);
 	connect(source, &QAbstractItemModel::modelReset, this, &ProcView::refreshSelected);
 	connect(source, &QAbstractItemModel::dataChanged, this, [this](const QModelIndex& topLeft, const QModelIndex& bottomRight) {
-		if (m_selected.isValid() && m_selected.row() >= topLeft.row() && m_selected.row() <= bottomRight.row())
+		if (m_shownRow.isValid() && m_shownRow.row() >= topLeft.row() && m_shownRow.row() <= bottomRight.row())
 			refreshSelected();
 	});
 	m_gpuAvailable = source->columnCount() > ProcessModel::GpuCol;
@@ -101,13 +88,14 @@ ProcView::ProcView(QAbstractItemModel* source, Selection selection, QObject* par
 
 ProcView& ProcView::instance() {
 	static ProcView inst(&ProcessModel::instance(),
-		Selection{[] { return ProcessModel::instance().selectedPid(); }, selectInTop});
+		Selection{[] { return ProcessModel::instance().selectedIdentity(); },
+			[](const QString& identity) { return ProcessModel::instance().selectIdentity(identity); }});
 	if (!inst.m_restored) {
 		ProcessModel* processes = &ProcessModel::instance();
 		ProcView* view = &inst;
-		connect(processes, &ProcessModel::selectedPidChanged, view, &ProcView::selectionMoved);
+		connect(processes, &ProcessModel::selectedIdentityChanged, view, &ProcView::selectionMoved);
 		connect(processes, &ProcessModel::openFilesChanged, view, [view, processes] {
-			view->openFilesRead(processes->openFiles());
+			view->openFilesRead(processes->openFiles(), processes->openFilesValid(), processes->openFilesError());
 		});
 		connect(processes, &ProcessModel::detailChanged, view, [view, processes] {
 			view->detailsRead(readDetails(*processes));
@@ -259,64 +247,123 @@ GroupedProcModel* ProcView::list(const QString& view) {
 	return flat;
 }
 
+bool ProcView::selectIdentity(const QString& identity) {
+	settleDeparture();
+	if (identity.isEmpty()) {
+		//? First, so the end of the selection is not taken for an exit
+		forgetProcess();
+		return m_selection.select(identity);
+	}
+	return m_selection.identity() == identity || m_selection.select(identity);
+}
+
 void ProcView::select(quint64 pid) {
 	if (pid == 0)
 		return;
-	const bool same = m_selection.pid() == pid;
-	if (same && m_selected.isValid())
-		return;
-	//? The id of an exited process that a new one has now
-	if (same)
-		selectionMoved();
-	m_selection.select(pid);
+	const QModelIndex process = findProcess(ProcessModel::PidRole, pid);
+	if (process.isValid())
+		selectIdentity(process.data(ProcessModel::IdentityRole).toString());
 }
 
 void ProcView::moveSelection(const QString& view, int steps) {
-	if (const GroupedProcModel* rows = list(view))
-		select(rows->neighbor(m_selection.pid(), steps));
+	settleDeparture();
+	const GroupedProcModel* rows = list(view);
+	const QString next = rows ? rows->neighbor(m_shownIdentity, steps) : QString();
+	if (!next.isEmpty())
+		selectIdentity(next);
 }
 
-QPersistentModelIndex ProcView::findProcess(quint64 pid) const {
-	if (pid == 0)
-		return {};
+QModelIndex ProcView::findProcess(int role, const QVariant& value) const {
 	for (int row = 0; row < m_source->rowCount(); ++row) {
 		const QModelIndex process = m_source->index(row, 0);
-		if (process.data(ProcessModel::PidRole).toULongLong() == pid)
-			return QPersistentModelIndex(process);
+		if (process.data(role) == value)
+			return process;
 	}
 	return {};
 }
 
+//? Its row can be gone, or have another process by now
+bool ProcView::showsListedProcess() const {
+	return m_shownRow.isValid() && m_shownRow.data(ProcessModel::IdentityRole).toString() == m_shownIdentity;
+}
+
+bool ProcView::showsRunningProcess() const {
+	return showsListedProcess() && isLiveProcess(m_shownRow);
+}
+
 void ProcView::selectionMoved() {
-	//? First, so no observer sees them under the name of the next process
-	replaceDetails({});
-	m_selected = findProcess(m_selection.pid());
-	m_selectedName.clear();
-	m_openFiles.clear();
-	m_openFilesKnown = false;
+	//? Clear the previous reply before any change can publish a new name.
+	replaceOpenFiles({}, false, {});
+	const QString identity = m_selection.identity();
+	if (!identity.isEmpty()) {
+		m_departing = false;
+		//? First, so no observer sees them under the name of the next process
+		replaceDetails({});
+		m_shownIdentity = identity;
+		m_shownRow = findProcess(ProcessModel::IdentityRole, identity);
+		m_selectedName.clear();
+		m_detailPid = 0;
+	} else if (!m_shownIdentity.isEmpty() && !m_departing) {
+		//? Top ends the selection before it changes the rows, all in one go. So
+		//? only after that can an exit be told from a deselection there
+		m_departing = true;
+		QMetaObject::invokeMethod(this, &ProcView::settleDeparture, Qt::QueuedConnection);
+	}
 	refreshSelected();
-	emit openFilesChanged();
+}
+
+//? A process that is still running was deselected, any other one has exited and
+//? stays on display
+void ProcView::settleDeparture() {
+	if (!m_departing)
+		return;
+	m_departing = false;
+	if (showsRunningProcess())
+		forgetProcess();
+}
+
+void ProcView::forgetProcess() {
+	m_departing = false;
+	replaceOpenFiles({}, false, {});
+	replaceDetails({});
+	m_shownIdentity.clear();
+	m_shownRow = QPersistentModelIndex();
+	m_selectedName.clear();
+	m_detailPid = 0;
+	refreshSelected();
 }
 
 void ProcView::refreshSelected() {
-	const QString state = m_selection.pid() == 0 ? QStringLiteral("none")
-		: isRunning(m_selected) ? QStringLiteral("running") : QStringLiteral("gone");
-	const QString name = m_selected.isValid() ? m_selected.data(ProcessModel::NameRole).toString() : m_selectedName;
-	if (m_selectedState == state && m_selectedName == name)
+	const bool isSelected = m_selection.identity() == m_shownIdentity;
+	const QString state = m_shownIdentity.isEmpty() ? QStringLiteral("none")
+		: isSelected && showsRunningProcess() ? QStringLiteral("running") : QStringLiteral("gone");
+	const bool isListed = showsListedProcess();
+	const QString name = isListed ? m_shownRow.data(ProcessModel::NameRole).toString() : m_selectedName;
+	const quint64 pid = isListed ? m_shownRow.data(ProcessModel::PidRole).toULongLong() : m_detailPid;
+	if (m_selectedState == state && m_selectedName == name && m_detailPid == pid)
 		return;
 	m_selectedState = state;
 	m_selectedName = name;
+	m_detailPid = pid;
 	emit selectionChanged();
 }
 
-void ProcView::openFilesRead(const QStringList& files) {
+void ProcView::openFilesRead(const QStringList& files, bool valid, const QString& error) {
+	if (m_selectedState == QLatin1String("running"))
+		replaceOpenFiles(valid ? files : QStringList(), valid, error);
+}
+
+void ProcView::replaceOpenFiles(const QStringList& files, bool known, const QString& error) {
+	if (m_openFiles == files && m_openFilesKnown == known && m_openFilesError == error)
+		return;
 	m_openFiles = files;
-	m_openFilesKnown = true;
+	m_openFilesKnown = known;
+	m_openFilesError = error;
 	emit openFilesChanged();
 }
 
 void ProcView::detailsRead(const QVariantMap& details) {
-	if (!details.isEmpty() && isRunning(m_selected))
+	if (!details.isEmpty() && m_selectedState == QLatin1String("running"))
 		replaceDetails(details);
 }
 
@@ -328,16 +375,8 @@ void ProcView::replaceDetails(const QVariantMap& details) {
 }
 
 QVariantMap ProcView::selectedTarget() const {
-	const quint64 pid = m_selection.pid();
-	if (pid == 0 || !isRunning(m_selected))
+	if (m_selection.identity() != m_shownIdentity || !showsRunningProcess())
 		return {};
-	return {{QStringLiteral("pid"), pid}, {QStringLiteral("name"), m_selectedName}};
-}
-
-void ProcView::watchTarget(quint64 pid) {
-	m_target = findProcess(pid);
-}
-
-bool ProcView::isTargetRunning() const {
-	return isRunning(m_target);
+	return {{QStringLiteral("pid"), m_detailPid}, {QStringLiteral("name"), m_selectedName},
+		{QStringLiteral("identity"), m_shownIdentity}};
 }

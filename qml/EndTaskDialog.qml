@@ -3,7 +3,7 @@ import QtQuick.Controls
 import QtQuick.Layouts
 import Vostop
 
-//? Asks before a process is ended. Open while `target` is set, {pid, name};
+//? Asks before a process is ended. Open while `target` is set, {pid, name, identity};
 //? Cancel has the focus, and Enter presses the focused button.
 Dialog {
     id: root

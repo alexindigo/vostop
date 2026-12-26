@@ -130,6 +130,9 @@ TestCase {
         compare(Chart.historyScale([[1, 200, 3], [50]], 10, 1.1), 200 * 1.1)
         compare(Chart.historyScale([[1], [2]], 10, 1.1), 10)
         compare(Chart.historyScale([undefined, []], 10, 1.1), 10)
+        compare(Chart.historyScale([[200, 0], [500, 0]], 10, 1.1), 500 * 1.1, "an old peak counts while it is on screen")
+        compare(Chart.historyScale([[NaN, 200, Infinity], [undefined, -500]], 10, 1.1), 200 * 1.1)
+        compare(Chart.historyScale([[NaN, -Infinity]], 10, 1.1), 10)
         compare(Chart.windowSeconds(120, 1000), 120)
         compare(Chart.windowSeconds(120, 2000), 240)
         compare(Chart.fittingColumns(200, 60, 10, 8), 3)
@@ -202,6 +205,23 @@ TestCase {
         compare(parts[1].value, "20.0 GiB")
         const full = StatCatalog.memorySegments({ total: 10, used: 10, free: 5, cached: 5 })
         compare(full.map(part => part.fraction), [1, 0, 0])
+    }
+
+    function test_memorySegmentsFillAtMostTheBar_data() {
+        return [
+            { tag: "all fit", mem: { total: 100, used: 40, free: 20, cached: 30 }, fractions: [0.4, 0.3, 0] },
+            { tag: "cache exceeds the rest", mem: { total: 100, used: 40, free: 40, cached: 90 }, fractions: [0.4, 0.2, 0] },
+            { tag: "free exceeds the total", mem: { total: 100, used: 40, free: 120, cached: 30 }, fractions: [0.4, 0, 0] },
+            { tag: "used exceeds the total", mem: { total: 100, used: 120, free: 20, cached: 30 }, fractions: [1, 0, 0] },
+            { tag: "nothing used", mem: { total: 100, used: 0, free: 100, cached: 0 }, fractions: [0, 0, 0] }
+        ]
+    }
+
+    function test_memorySegmentsFillAtMostTheBar(data) {
+        const parts = StatCatalog.memorySegments(data.mem)
+        compare(parts.length, 3)
+        parts.forEach((part, i) => fuzzyCompare(part.fraction, data.fractions[i], 1e-9, part.label))
+        verify(parts.reduce((sum, part) => sum + part.fraction, 0) <= 1 + 1e-9)
     }
 
     function test_mounts() {

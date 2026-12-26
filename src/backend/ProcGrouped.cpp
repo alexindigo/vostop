@@ -22,6 +22,7 @@ QVariant placeholder(int role) {
 	case GroupedProcModel::CmdRole:
 	case GroupedProcModel::UserRole:
 	case GroupedProcModel::ProcessStateRole:
+	case GroupedProcModel::IdentityRole:
 		return QString();
 	case GroupedProcModel::ReadRateRole:
 	case GroupedProcModel::WriteRateRole:
@@ -46,6 +47,7 @@ QVariant topPlaceholder(int role) {
 	case ProcessModel::NameRole:
 	case ProcessModel::CmdRole:
 	case ProcessModel::UserRole:
+	case ProcessModel::IdentityRole:
 		return QString();
 	case ProcessModel::StateRole:
 		return QChar(QLatin1Char('0'));
@@ -58,6 +60,8 @@ QVariant topPlaceholder(int role) {
 	case ProcessModel::ThreadsRole:
 	case ProcessModel::PpidRole:
 		return QVariant::fromValue<qulonglong>(0);
+	case ProcessModel::GpuPctRole:
+		return -1.0;
 	case ProcessModel::IoKnownRole:
 		return false;
 	}
@@ -88,6 +92,15 @@ bool matches(const QModelIndex& source, const QString& filter) {
 		source.data(ProcessModel::UserRole).toString().toStdString(), filter.toStdString());
 }
 
+QString identityOf(const QModelIndex& process) {
+	return process.data(ProcessModel::IdentityRole).toString();
+}
+
+}
+
+bool isLiveProcess(const QModelIndex& source) {
+	const QString state = source.data(ProcessModel::StateRole).toString();
+	return !state.isEmpty() && !QStringLiteral("XxZ0").contains(state);
 }
 
 ProcCategoryProxy::ProcCategoryProxy(int category, QObject* parent)
@@ -175,7 +188,7 @@ QVariant GroupedProcModel::data(const QModelIndex& index, int role) const {
 	if (!checkIndex(index, CheckIndexOption::IndexIsValid | CheckIndexOption::ParentIsInvalid))
 		return {};
 	const Entry& entry = m_rows.at(index.row());
-	const bool isHeader = entry.key.second == 0;
+	const bool isHeader = entry.key.second.isEmpty();
 	if (role == IsHeaderRole)
 		return isHeader;
 	//? Also right for a process that is just going away
@@ -198,6 +211,7 @@ QVariant GroupedProcModel::data(const QModelIndex& index, int role) const {
 	case WriteRateRole: return ProcSort::writeRate(source);
 	case GpuPctRole: return ProcSort::gpuReading(source);
 	case CategoryRole: return source.data(ProcessModel::CategoryRole);
+	case IdentityRole: return source.data(ProcessModel::IdentityRole);
 	}
 	return {};
 }
@@ -208,7 +222,7 @@ QHash<int, QByteArray> GroupedProcModel::roleNames() const {
 		{MemBytesRole, "memBytes"}, {UserRole, "user"}, {ThreadsRole, "threads"},
 		{ProcessStateRole, "processState"}, {PpidRole, "ppid"}, {ReadRateRole, "readRate"},
 		{WriteRateRole, "writeRate"}, {GpuPctRole, "gpuPct"}, {CategoryRole, "category"},
-		{IsHeaderRole, "isHeader"},
+		{IdentityRole, "identity"}, {IsHeaderRole, "isHeader"},
 	};
 }
 
@@ -237,26 +251,38 @@ int GroupedProcModel::processCount() const {
 	return count;
 }
 
-int GroupedProcModel::rowOfPid(quint64 pid) const {
-	if (pid == 0)
+int GroupedProcModel::rowOfIdentity(const QString& identity) const {
+	if (identity.isEmpty())
 		return -1;
 	for (const ProcCategoryProxy* section : m_sections) {
-		const int row = m_rowOf.value(Key{section->category(), pid}, -1);
+		const int row = m_rowOf.value(Key{section->category(), identity}, -1);
 		if (row >= 0)
 			return row;
 	}
 	return -1;
 }
 
-quint64 GroupedProcModel::neighbor(quint64 pid, int steps) const {
-	QList<quint64> shown;
+int GroupedProcModel::rowOfPid(quint64 pid) const {
+	if (pid == 0)
+		return -1;
+	for (int row = 0; row < m_rows.size(); ++row) {
+		if (m_rows.at(row).source.data(ProcessModel::PidRole).toULongLong() == pid)
+			return row;
+	}
+	return -1;
+}
+
+QString GroupedProcModel::neighbor(const QString& identity, int steps) const {
+	QStringList shown;
 	for (const Entry& entry : m_rows) {
-		if (entry.key.second != 0)
-			shown.append(entry.key.second);
+		const QString& process = entry.key.second;
+		//? An exited one still counts as the place to go on from
+		if (!process.isEmpty() && (process == identity || isLiveProcess(entry.source)))
+			shown.append(process);
 	}
 	if (shown.isEmpty())
-		return 0;
-	const qsizetype at = pid != 0 ? shown.indexOf(pid) : -1;
+		return {};
+	const qsizetype at = identity.isEmpty() ? -1 : shown.indexOf(identity);
 	if (at < 0)
 		return steps < 0 ? shown.last() : shown.first();
 	return shown.at(std::clamp<qsizetype>(at + steps, 0, shown.size() - 1));
@@ -267,12 +293,12 @@ QList<GroupedProcModel::Entry> GroupedProcModel::wantedEntries() const {
 	for (const ProcCategoryProxy* section : m_sections) {
 		const int category = section->category();
 		if (m_headers)
-			wanted.append(Entry{Key{category, 0}, QPersistentModelIndex()});
+			wanted.append(Entry{Key{category, QString()}, QPersistentModelIndex()});
 		if (isCollapsed(category))
 			continue;
 		for (int row = 0; row < section->rowCount(); ++row) {
 			const QModelIndex source = section->mapToSource(section->index(row, 0));
-			wanted.append(Entry{Key{category, source.data(ProcessModel::PidRole).toULongLong()}, QPersistentModelIndex(source)});
+			wanted.append(Entry{Key{category, identityOf(source)}, QPersistentModelIndex(source)});
 		}
 	}
 	return wanted;
@@ -291,11 +317,17 @@ void GroupedProcModel::scheduleReconcile() {
 //? A view reads a row again when it is told of a change. While the rows still
 //? have the old order that would show new readings in it, and a frame can be
 //? drawn before the queued reconcile. A section announces its new order before
-//? the reading that caused it, so that reading is already held
+//? the reading that caused it, so that reading is already held.
+//?
+//? Top keeps the row of a process id that is used again and only changes it. The
+//? process that had the row is gone then, and must go at once like a removed one
 void GroupedProcModel::forwardChange(const ProcCategoryProxy* section, int firstRow, int lastRow) {
+	const int category = section->category();
 	for (int row = firstRow; row <= lastRow; ++row) {
-		const Key key{section->category(), section->index(row, 0).data(ProcessModel::PidRole).toULongLong()};
-		if (m_scheduled)
+		const Key key{category, identityOf(section->index(row, 0))};
+		if (!isCollapsed(category) && !m_rowOf.contains(key))
+			reconcile();
+		else if (m_scheduled)
 			m_held.insert(key);
 		else
 			announceChange(key);
@@ -331,11 +363,11 @@ void GroupedProcModel::reconcile() {
 	emit reconciled();
 }
 
-//? A process id can return for another process, so an entry whose own process
-//? is gone goes too
+//? An entry whose own row is gone goes too, even when its process is listed
+//? again after a reset
 void GroupedProcModel::removeGone(const QHash<Key, int>& wantedRows) {
 	const auto stays = [&wantedRows](const Entry& entry) {
-		return wantedRows.contains(entry.key) && (entry.key.second == 0 || entry.source.isValid());
+		return wantedRows.contains(entry.key) && (entry.key.second.isEmpty() || entry.source.isValid());
 	};
 	for (int last = rowCount() - 1; last >= 0; --last) {
 		if (stays(m_rows.at(last)))

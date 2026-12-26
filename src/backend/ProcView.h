@@ -2,8 +2,8 @@
  * vostop - what every process view shares: search, order, grouping, sections
  * and what is known about the selected process. Top's ProcessModel owns the
  * selection and reads the details; this keeps the lists and the choices
- * around it, and the last details of the very process that was selected, so
- * toolbars, tables and layouts agree.
+ * around it, so toolbars, tables and layouts agree. Top ends the selection
+ * when the process exits; its name, id and last details stay here for display.
  */
 #pragma once
 
@@ -37,22 +37,27 @@ class ProcView : public QObject {
 	Q_PROPERTY(bool gpuAvailable READ gpuAvailable NOTIFY gpuAvailableChanged FINAL)
 	//? {category, row, count, collapsed, filter, sortKey, sortDescending}
 	Q_PROPERTY(QVariantList sections READ sections NOTIFY sectionsChanged FINAL)
-	//? "none", "running" or "gone", and the last known name
+	//? "none", "running" or "gone", and the last known name and process id.
+	//? The id is for display: a new process can have it once this one is gone.
+	//? ProcessModel.selectedPid is what to highlight, 0 when gone
 	Q_PROPERTY(QString selectedState READ selectedState NOTIFY selectionChanged FINAL)
 	Q_PROPERTY(QString selectedName READ selectedName NOTIFY selectionChanged FINAL)
-	//? Of the selected process only; unknown until they have been read
+	Q_PROPERTY(quint64 detailPid READ detailPid NOTIFY selectionChanged FINAL)
+	//? Of the selected process only and while it runs. Not known and without an
+	//? error, they are still being read
 	Q_PROPERTY(QStringList openFiles READ openFiles NOTIFY openFilesChanged FINAL)
 	Q_PROPERTY(bool openFilesKnown READ openFilesKnown NOTIFY openFilesChanged FINAL)
+	Q_PROPERTY(QString openFilesError READ openFilesError NOTIFY openFilesChanged FINAL)
 	//? The last details read while it ran, named as in ProcessModel. Empty
 	//? until there are any; they stay when the process exits
 	Q_PROPERTY(QVariantMap details READ details NOTIFY detailsChanged FINAL)
 
 public:
-	//? Where the selection lives. `select` is also called for the process id
-	//? that is selected already, when it belongs to a new process
+	//? Where the selection lives, by identity and empty without one. `select`
+	//? is false, and changes nothing, for a process that is not running
 	struct Selection {
-		std::function<quint64()> pid;
-		std::function<void(quint64)> select;
+		std::function<QString()> identity;
+		std::function<bool(const QString&)> select;
 	};
 
 	ProcView(QAbstractItemModel* source, Selection selection, QObject* parent = nullptr);
@@ -89,29 +94,32 @@ public:
 	//* Null for another name
 	Q_INVOKABLE GroupedProcModel* list(const QString& view);
 
+	//* False when this very process is not running any more. An empty identity
+	//* deselects, and puts away what is left of an exited process
+	Q_INVOKABLE bool selectIdentity(const QString& identity);
+	//* Whichever process has this id now. Changes nothing without one
 	Q_INVOKABLE void select(quint64 pid);
 	//* Selects the process `steps` rows from the selected one in that view
 	Q_INVOKABLE void moveSelection(const QString& view, int steps);
 
 	QString selectedState() const { return m_selectedState; }
 	QString selectedName() const { return m_selectedName; }
+	quint64 detailPid() const { return m_detailPid; }
 	QStringList openFiles() const { return m_openFiles; }
 	bool openFilesKnown() const { return m_openFilesKnown; }
+	QString openFilesError() const { return m_openFilesError; }
 	QVariantMap details() const { return m_details; }
 
-	//* {pid, name} of the selected process while it runs, else empty
+	//* {pid, name, identity} of the selected process while it runs, else empty.
+	//* A copy to act on later, whatever is selected by then
 	Q_INVOKABLE QVariantMap selectedTarget() const;
-	//* Follows this very process, whatever is selected later. A new process
-	//* with the same id does not count
-	Q_INVOKABLE void watchTarget(quint64 pid);
-	Q_INVOKABLE bool isTargetRunning() const;
 
 public slots:
 	//* The selection has changed at its owner
 	void selectionMoved();
-	void openFilesRead(const QStringList& files);
-	//* Ignored when empty, and once the selected process has exited: the
-	//* reading then belongs to another process with the same id
+	//* `valid` for a complete answer, also one without files
+	void openFilesRead(const QStringList& files, bool valid, const QString& error);
+	//* Ignored when empty, and once the selected process has exited
 	void detailsRead(const QVariantMap& details);
 
 signals:
@@ -132,7 +140,12 @@ private:
 	void refreshSections();
 	void refreshSelected();
 	void replaceDetails(const QVariantMap& details);
-	QPersistentModelIndex findProcess(quint64 pid) const;
+	void replaceOpenFiles(const QStringList& files, bool known, const QString& error);
+	QModelIndex findProcess(int role, const QVariant& value) const;
+	bool showsListedProcess() const;
+	bool showsRunningProcess() const;
+	void forgetProcess();
+	void settleDeparture();
 
 	QAbstractItemModel* m_source;
 	Selection m_selection;
@@ -147,12 +160,18 @@ private:
 	bool m_gpuAvailable = false;
 	QVariantList m_sections;
 
-	QPersistentModelIndex m_selected;
+	//? The process on display: the selected one, or the last one after its exit.
+	//? Top can put another process into its row, so the row alone says nothing
+	QString m_shownIdentity;
+	QPersistentModelIndex m_shownRow;
+	//? The selection has ended and it is not known yet why
+	bool m_departing = false;
 	QString m_selectedState = QStringLiteral("none");
 	QString m_selectedName;
+	quint64 m_detailPid = 0;
 	QStringList m_openFiles;
 	bool m_openFilesKnown = false;
+	QString m_openFilesError;
 	QVariantMap m_details;
-	QPersistentModelIndex m_target;
 	bool m_restored = false;
 };

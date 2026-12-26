@@ -22,12 +22,9 @@ ApplicationWindow {
     font.pixelSize: Theme.fontBody
     palette {
         window: Theme.bg
-        windowText: Theme.text
         base: Theme.fieldBg
         alternateBase: Theme.rowAlt
-        text: Theme.text
         button: Theme.controlBg
-        buttonText: Theme.text
         brightText: Theme.onAccent
         placeholderText: Theme.text3
         highlight: Theme.accent
@@ -41,6 +38,17 @@ ApplicationWindow {
         shadow: Theme.strokeStrong
         toolTipBase: Theme.surface
         toolTipText: Theme.text
+        //? Ungrouped roles would also write the disabled colors on a theme change.
+        active {
+            windowText: Theme.text
+            text: Theme.text
+            buttonText: Theme.text
+        }
+        inactive {
+            windowText: Theme.text
+            text: Theme.text
+            buttonText: Theme.text
+        }
         disabled {
             windowText: Theme.textDisabled
             text: Theme.textDisabled

@@ -34,6 +34,15 @@ Item {
         return root.rows ? root.rows.rowOfPid(pid) : -1
     }
 
+    //? Shipped widgets send the identity of the row. Those made before there
+    //? was one send the process id, a number
+    function selectProcess(process) {
+        if (typeof process === "string")
+            ProcView.selectIdentity(process)
+        else
+            ProcView.select(process)
+    }
+
     function toggleSection(category) {
         const section = ProcView.sections.find(entry => entry.category === category)
         if (section)
@@ -46,7 +55,7 @@ Item {
             AppActions.dispatch("proc.sort", ProcText.nextOrder(root.order, payload))
             break
         case "select":
-            ProcView.select(payload)
+            root.selectProcess(payload)
             break
         case "move":
             ProcView.moveSelection(root.view, payload)

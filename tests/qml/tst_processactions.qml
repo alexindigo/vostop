@@ -3,6 +3,7 @@ import QtTest
 import Vostop
 import Top
 import "LayoutFixture.js" as Fixture
+import "ProcessFixture.js" as Processes
 import "../../qml/logic/ProcText.js" as ProcText
 
 //? The open question, the shared actions and the panels together, with the
@@ -25,25 +26,16 @@ Item {
         onCancelled: ProcessActions.cancelEnd()
     }
 
-    SignalSpy {
-        id: detailSpy
-        target: ProcessModel
-        signalName: "detailChanged"
-    }
-
     TestCase {
         name: "ProcessActions"
         when: windowShown
 
         property var sent: []
         property var niced: []
-        property var later: []
-        property bool works: true
 
         function initTestCase() {
-            ProcessActions.send = (pid, signal) => { sent.push([pid, signal]); return works }
-            ProcessActions.apply = (pid, nice) => { niced.push([pid, nice]); return works }
-            ProcessActions.schedule = (action, delay) => later.push(action)
+            ProcessActions.send = (identity, name) => sent.push([identity, name])
+            ProcessActions.apply = (identity, nice) => niced.push([identity, nice])
             tryVerify(() => ProcView.list("all").processCount > 1, 20000)
             settle()
         }
@@ -52,8 +44,7 @@ Item {
             failOnWarning(/TypeError|ReferenceError|Unable to assign|[Bb]inding loop/)
             sent = []
             niced = []
-            later = []
-            works = true
+            ProcessActions.outcome = {}
             ProcView.grouped = false
             ProcView.filter = ""
             ProcView.sortBy("pid", false)
@@ -64,6 +55,7 @@ Item {
         function cleanup() {
             ProcessActions.cancelEnd()
             tryCompare(dialog, "visible", false)
+            ProcessActions.outcome = {}
             ProcessModel.selectedPid = 0
             Settings.procFilterKernel = false
             Settings.uiThemeId = "instrumental"
@@ -158,8 +150,8 @@ Item {
             return findChild(findChild(layout, "processDetail"), name).text
         }
 
-        //? Hiding the kernel threads takes the selected one off the list, and
-        //? showing them again brings its id and new details back
+        //? Hiding the kernel threads takes the selected one off the list, which
+        //? ends the selection. Its last details stay, also when its id is back
         function test_lastDetailsStay() {
             ProcView.select(2)
             if (ProcView.selectedName !== "kthreadd")
@@ -173,10 +165,14 @@ Item {
             const last = detailLine("facts")
             verify(last.includes("threads: "))
             verify(detailLine("notice") !== "")
+            verify(detailLine("title").includes("kthreadd") && detailLine("title").includes("PID 2"))
+            compare(detailLine("files"), "")
+            compare(ProcessModel.selectedPid, 0)
+            verify(!AppActions.isPossible("proc.endTask"))
 
-            detailSpy.clear()
             Settings.procFilterKernel = false
-            tryVerify(() => detailSpy.count >= 3, 20000)
+            tryVerify(() => ProcView.list("all").rowOfPid(2) >= 0, 20000)
+            verify(!findChild(layout, "process-2")?.selected, "nothing is highlighted")
             compare(ProcView.selectedState, "gone")
             compare(detailLine("facts"), last)
             show(Fixture.node({ source: "CpuCard" }))
@@ -217,7 +213,9 @@ Item {
 
         function test_questionKeepsItsProcess() {
             const pid = ask()
+            const target = ProcessActions.pending
             const name = ProcView.selectedName
+            compare(target.identity, ProcessModel.selectedIdentity)
             ProcView.moveSelection("all", 1)
             verify(ProcessModel.selectedPid !== pid)
             AppActions.dispatch("proc.endTask")
@@ -226,34 +224,74 @@ Item {
             button("endButton").forceActiveFocus()
             keyClick(Qt.Key_Return)
             tryCompare(dialog, "visible", false)
-            compare(sent, [[pid, 15]])
-            compare(later.length, 1)
-            later[0]()
-            compare(sent, [[pid, 15], [pid, 9]])
-            verify(!ProcessActions.result.failed)
-            verify(ProcessActions.result.text.includes(name))
+            compare(sent, [[target.identity, name]])
             keyClick(Qt.Key_Return)
-            compare(sent.length, 2)
+            compare(sent.length, 1)
         }
 
         function test_failureIsReported() {
-            works = false
             ask()
+            const target = ProcessActions.pending
             ProcessActions.confirmEnd()
             compare(sent.length, 1)
-            compare(later.length, 0)
+            ProcessActions.outcome = Processes.outcome(target, "failed", false, "Cannot send TERM")
             verify(ProcessActions.result.failed)
-            const message = findChild(findChild(layout, "processDetail"), "message")
-            compare(message.text, ProcessActions.result.text)
+            compare(detailLine("message"), ProcessActions.result.text)
+            verify(detailLine("message").includes("Cannot send TERM"))
+        }
+
+        //? Each step replaces the one before, whatever is selected by then
+        function test_outcomeOutlivesTheSelection() {
+            ask()
+            const target = ProcessActions.pending
+            ProcessActions.confirmEnd()
+            ProcessActions.outcome = Processes.outcome(target, "signal-sent", true, "TERM sent; waiting for exit")
+            verify(detailLine("message").includes("waiting for exit"))
+            ProcView.moveSelection("all", 1)
+            verify(ProcessModel.selectedIdentity !== target.identity)
+            verify(detailLine("message").includes("waiting for exit"))
+            ProcessModel.selectedPid = 0
+            tryCompare(ProcView, "selectedState", "none")
+            ProcessActions.outcome = Processes.outcome(target, "exited", true, "Process exited")
+            const details = findChild(layout, "processDetail")
+            verify(details.visible, "the outcome shows without a selection")
+            compare(detailLine("title"), "")
+            compare(detailLine("message"), ProcessActions.result.text)
+            verify(detailLine("message").includes(target.name) && detailLine("message").includes("Process exited"))
+            verify(!findChild(layout, "endTask").visible)
+            ProcessActions.outcome = {}
+            tryCompare(details, "visible", false)
+        }
+
+        //? Widgets made before there were identities send the process id
+        function test_selectByIdentityOrPid() {
+            const pid = selectFirst()
+            const identity = ProcessModel.selectedIdentity
+            const table = findChild(layout, "processTable")
+            for (const payload of [identity, pid]) {
+                ProcessModel.selectedPid = 0
+                table.dispatch("select", payload)
+                compare(ProcessModel.selectedIdentity, identity)
+            }
+            ProcessModel.selectedPid = 0
+            table.dispatch("select", identity + "0")
+            compare(ProcessModel.selectedPid, 0, "another process with that id")
         }
 
         function test_reniceTheSelected() {
-            const pid = selectFirst()
+            selectFirst()
+            const target = ProcView.selectedTarget()
             AppActions.dispatch("proc.renice", 5)
-            compare(niced, [[pid, 5]])
-            AppActions.dispatch("proc.renice", 25)
+            compare(niced, [[ProcessModel.selectedIdentity, 5]])
+            ProcessActions.outcome = Processes.outcome(target, "accepted", true, "Priority changed to 5")
+            verify(!ProcessActions.result.failed)
+            for (const value of [25, -21, 1.5, "5", undefined])
+                AppActions.dispatch("proc.renice", value)
             compare(niced.length, 1)
             verify(ProcessActions.result.failed)
+            verify(ProcessActions.result.text.includes(target.name))
+            ProcessActions.outcome = Processes.outcome(target, "accepted", true, "Priority changed to 6")
+            verify(!ProcessActions.result.failed, "the latest outcome counts")
         }
 
         function test_openQuestionOutlivesTheLayout() {

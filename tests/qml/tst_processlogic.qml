@@ -63,10 +63,16 @@ TestCase {
         compare(ProcText.emptyText(3, true, true, 0), "")
         compare(ProcText.emptyText(0, true, false, 400), "no matching processes")
         compare(ProcText.emptyText(0, false, false, 0), "no processes")
-        verify(ProcText.emptyText(0, false, true, 0).startsWith("Paused"))
+        compare(ProcText.emptyText(0, false, true, 0), "Paused. No processes listed.")
         compare(ProcText.emptyText(0, true, true, 400), "no matching processes")
         verify(ProcText.summary(412, 2931, true).endsWith("paused"))
         verify(!ProcText.summary(412, 2931, false).includes("paused"))
+    }
+
+    function test_processTitle() {
+        compare(ProcText.processTitle(42, "100%1"), "100%1, PID 42")
+        compare(ProcText.processTitle(42, ""), "PID 42")
+        compare(ProcText.processTitle(0, "make"), "")
     }
 
     function test_details() {
@@ -79,50 +85,43 @@ TestCase {
 
     function test_openFilesText_data() {
         return [
-            { tag: "no reply", files: [], known: false, text: "Open files: unavailable" },
-            { tag: "empty reply", files: [], known: true, text: "Open files: none that can be read" },
-            { tag: "files", files: ["/a", "/b"], known: true, text: "Open files (2): /a, /b" },
-            { tag: "more than fit", files: ["/0", "/1", "/2", "/3", "/4", "/5", "/6", "/7", "/8"], known: true,
+            { tag: "no reply yet", files: [], known: false, error: "", text: "Reading open files..." },
+            { tag: "failed", files: [], known: false, error: "Permission denied", text: "Open files: Permission denied" },
+            { tag: "empty reply", files: [], known: true, error: "", text: "Open files: none" },
+            { tag: "files", files: ["/a", "/b"], known: true, error: "", text: "Open files (2): /a, /b" },
+            { tag: "more than fit", files: ["/0", "/1", "/2", "/3", "/4", "/5", "/6", "/7", "/8"], known: true, error: "",
               text: "Open files (9): /0, /1, /2, /3, /4, /5, /6, /7, ..." }
         ]
     }
 
     function test_openFilesText(data) {
-        compare(ProcText.openFilesText(data.files, data.known), data.text)
+        compare(ProcText.openFilesText(data.files, data.known, data.error), data.text)
     }
 
-    function test_endTask() {
-        const sent = []
-        const later = []
-        const send = (pid, signal) => { sent.push([pid, signal]); return true }
-        verify(ProcActions.endTask(42, send, (action, delay) => later.push([action, delay])))
-        compare(sent, [[42, 15]])
-        compare(later.length, 1)
-        compare(later[0][1], 3000)
-        later[0][0]()
-        compare(sent, [[42, 15], [42, 9]])
-    }
-
-    function test_endTaskStopsAtAFailure() {
-        const later = []
-        verify(!ProcActions.endTask(42, () => false, action => later.push(action)))
-        compare(later.length, 0)
-        const sent = []
+    function test_isTarget() {
+        verify(ProcActions.isTarget({ pid: 42, name: "make", identity: "42:100" }))
         for (const pid of [0, -1, undefined, null, "42", 1.5])
-            verify(!ProcActions.endTask(pid, value => { sent.push(value); return true }, action => later.push(action)))
-        compare(sent, [])
-        compare(later.length, 0)
+            verify(!ProcActions.isTarget({ pid: pid, name: "make", identity: "42:100" }), String(pid))
+        for (const identity of ["", undefined, null, 42])
+            verify(!ProcActions.isTarget({ pid: 42, name: "make", identity: identity }), String(identity))
+        for (const target of [{}, null, undefined])
+            verify(!ProcActions.isTarget(target))
     }
 
-    function test_renice() {
-        const applied = []
-        const apply = (pid, nice) => { applied.push([pid, nice]); return true }
-        verify(ProcActions.renice(42, -20, apply))
-        verify(ProcActions.renice(42, 19, apply))
-        for (const value of [-21, 20, 1.5, undefined, "5"])
-            verify(!ProcActions.renice(42, value, apply))
-        verify(!ProcActions.renice(0, 5, apply))
-        verify(!ProcActions.renice(42, 5, () => false))
-        compare(applied, [[42, -20], [42, 19]])
+    function test_isNice() {
+        for (const value of [-20, 0, 19])
+            verify(ProcActions.isNice(value), String(value))
+        for (const value of [-21, 20, 1.5, NaN, undefined, null, "5"])
+            verify(!ProcActions.isNice(value), String(value))
+    }
+
+    function test_resultOf() {
+        const target = { pid: 42, name: "100%1 %2", identity: "42:100" }
+        compare(ProcActions.resultOf(Fixture.outcome(target, "exited", true, "Process exited")),
+            { text: "100%1 %2: Process exited (PID 42)", failed: false })
+        compare(ProcActions.resultOf(Fixture.outcome(target, "failed", false, "Cannot send TERM")),
+            { text: "100%1 %2: Cannot send TERM (PID 42)", failed: true })
+        for (const nothing of [{}, null, undefined])
+            compare(ProcActions.resultOf(nothing), { text: "", failed: false })
     }
 }

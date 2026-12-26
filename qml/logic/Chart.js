@@ -1,12 +1,14 @@
 .pragma library
 
 //? Upper end of a chart without a fixed scale: every sample on screen fits,
-//? with some room above the highest
+//? with some room above the highest. A sample that is no number does not count
 function historyScale(histories, floor, headroom) {
     let highest = 0
     for (const samples of histories) {
-        for (let i = 0; i < (samples?.length ?? 0); ++i)
-            highest = Math.max(highest, samples[i])
+        for (let i = 0; i < (samples?.length ?? 0); ++i) {
+            if (Number.isFinite(samples[i]))
+                highest = Math.max(highest, samples[i])
+        }
     }
     return Math.max(floor, highest * headroom)
 }

@@ -99,8 +99,15 @@ function emptyText(matching, filtered, paused, total) {
     if (matching > 0)
         return ""
     if (total === 0 && paused)
-        return qsTr("Paused before the first reading. Resume to list processes.")
+        return qsTr("Paused. No processes listed.")
     return filtered && total > 0 ? qsTr("no matching processes") : qsTr("no processes")
+}
+
+//? Empty without a process
+function processTitle(pid, name) {
+    if (pid === 0)
+        return ""
+    return name !== "" ? qsTr("%2, PID %1").arg(pid).arg(name) : qsTr("PID %1").arg(pid)
 }
 
 //? Details of the selected process on one line. `process` has the detail
@@ -123,13 +130,15 @@ function detailFacts(process, state) {
 
 const shownFiles = 8
 
-//? `known` once a reply arrived for the selected process, even an empty one.
-//? Without a reply nothing says that one is coming
-function openFilesText(files, known) {
+//? `known` once the files of the selected process were read, even when it has
+//? none. `error` says why they could not be
+function openFilesText(files, known, error) {
+    if (error)
+        return qsTr("Open files: %1").arg(error)
     if (!known)
-        return qsTr("Open files: unavailable")
+        return qsTr("Reading open files...")
     if (files.length === 0)
-        return qsTr("Open files: none that can be read")
+        return qsTr("Open files: none")
     const text = qsTr("Open files (%1): %2").arg(files.length).arg(files.slice(0, shownFiles).join(", "))
     return files.length > shownFiles ? text + ", ..." : text
 }

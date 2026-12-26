@@ -10,7 +10,7 @@ import QtQuick.Templates as T
 //? Inputs (vostop sets all three; the defaults only serve a standalone preview):
 //?   style      theme tokens by name
 //?   modelData  rows      list model with the roles isHeader, category, pid,
-//?                        name, cpuPct, memBytes, readRate, writeRate, user,
+//?                        identity, name, cpuPct, memBytes, readRate, writeRate, user,
 //?                        threads, processState, ppid, gpuPct
 //?              columns   [{id, role, label, sample, numeric?, grow?, strong?, heat?}]
 //?              cellText  (column id, value) => string
@@ -23,7 +23,7 @@ import QtQuick.Templates as T
 //?                        null; its property `category` is set
 //?              message   shown while there is no process
 //?   dispatch   (intent, payload) => void
-//?              "sort", column id      "select", pid
+//?              "sort", column id      "select", identity
 //?              "move", rows           "section.toggle", category
 //?              "search"               "endTask"
 FocusScope {
@@ -276,11 +276,11 @@ FocusScope {
     Component {
         id: previewRows
         ListModel {
-            ListElement { isHeader: true; category: 0; pid: 0; name: ""; cpuPct: 0; memBytes: 0; readRate: -1; writeRate: -1; user: ""; threads: 0; processState: ""; ppid: 0; gpuPct: -1 }
-            ListElement { isHeader: false; category: 0; pid: 4182; name: "firefox"; cpuPct: 6.4; memBytes: 2040109465; readRate: 1258291; writeRate: 348160; user: "user"; threads: 142; processState: "S"; ppid: 1; gpuPct: -1 }
-            ListElement { isHeader: false; category: 0; pid: 6301; name: "vostop"; cpuPct: 2.7; memBytes: 147849216; readRate: 0; writeRate: 0; user: "user"; threads: 12; processState: "S"; ppid: 1880; gpuPct: -1 }
-            ListElement { isHeader: true; category: 1; pid: 0; name: ""; cpuPct: 0; memBytes: 0; readRate: -1; writeRate: -1; user: ""; threads: 0; processState: ""; ppid: 0; gpuPct: -1 }
-            ListElement { isHeader: false; category: 1; pid: 7802; name: "cc1plus"; cpuPct: 12.8; memBytes: 671088640; readRate: 8808038; writeRate: 2202009; user: "user"; threads: 1; processState: "R"; ppid: 7740; gpuPct: -1 }
+            ListElement { isHeader: true; category: 0; pid: 0; identity: ""; name: ""; cpuPct: 0; memBytes: 0; readRate: -1; writeRate: -1; user: ""; threads: 0; processState: ""; ppid: 0; gpuPct: -1 }
+            ListElement { isHeader: false; category: 0; pid: 4182; identity: "4182:100"; name: "firefox"; cpuPct: 6.4; memBytes: 2040109465; readRate: 1258291; writeRate: 348160; user: "user"; threads: 142; processState: "S"; ppid: 1; gpuPct: -1 }
+            ListElement { isHeader: false; category: 0; pid: 6301; identity: "6301:100"; name: "vostop"; cpuPct: 2.7; memBytes: 147849216; readRate: 0; writeRate: 0; user: "user"; threads: 12; processState: "S"; ppid: 1880; gpuPct: -1 }
+            ListElement { isHeader: true; category: 1; pid: 0; identity: ""; name: ""; cpuPct: 0; memBytes: 0; readRate: -1; writeRate: -1; user: ""; threads: 0; processState: ""; ppid: 0; gpuPct: -1 }
+            ListElement { isHeader: false; category: 1; pid: 7802; identity: "7802:100"; name: "cc1plus"; cpuPct: 12.8; memBytes: 671088640; readRate: 8808038; writeRate: 2202009; user: "user"; threads: 1; processState: "R"; ppid: 7740; gpuPct: -1 }
         }
     }
 
@@ -535,6 +535,7 @@ FocusScope {
                     required property bool isHeader
                     required property int category
                     required property real pid
+                    required property string identity
                     required property string name
                     required property real cpuPct
                     required property real memBytes
@@ -559,7 +560,7 @@ FocusScope {
                     Accessible.name: qsTr("%2, PID %1").arg(row.pid).arg(row.name)
                     Accessible.selectable: true
                     Accessible.selected: row.selected
-                    Accessible.onPressAction: root.send("select", row.pid)
+                    Accessible.onPressAction: root.send("select", row.identity)
 
                     Component.onCompleted: {
                         if (row.isHeader)
@@ -623,18 +624,19 @@ FocusScope {
                         id: rowHover
                         enabled: !row.isHeader
                     }
-                    //? A sort can put another process here before the release
+                    //? A sort can put another process here before the release,
+                    //? and a new process can get the same id
                     TapHandler {
                         id: rowTap
-                        property real pressedPid: 0
+                        property string pressedIdentity: ""
                         enabled: !row.isHeader
                         onPressedChanged: {
                             if (rowTap.pressed)
-                                rowTap.pressedPid = row.pid
+                                rowTap.pressedIdentity = row.identity
                         }
                         onTapped: {
                             keys.forceActiveFocus(Qt.MouseFocusReason)
-                            root.send("select", rowTap.pressedPid)
+                            root.send("select", rowTap.pressedIdentity)
                         }
                     }
                 }
