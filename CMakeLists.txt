@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(vostop LANGUAGES CXX)
+project(vostop VERSION 0.1.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -154,6 +154,7 @@ target_include_directories(vostop_module PUBLIC
 )
 
 qt_add_executable(vostop src/main.cpp)
+target_compile_definitions(vostop PRIVATE VOSTOP_VERSION="${PROJECT_VERSION}")
 target_link_libraries(vostop PRIVATE vostop_module vostop_moduleplugin Qt6::QuickControls2)
 
 include(GNUInstallDirs)
